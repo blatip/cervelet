@@ -1,4 +1,3 @@
-#define USE_NOTES false // also same for net works and GPU works
 #pragma region // -------------------------------------------------------------------------- GPL LICENCE
 /*
 ; Copyright (C) 2024-2025 Philippe BLATIERE
@@ -65,13 +64,13 @@
 #define DO_CONVERT(ipstring, sockaddr) do { \
             if (inet_pton(AF_INET, ipstring, &(sockaddr.sin_addr)) <= 0) { \
                 printf("Adresse IP invalide : %s\n", ipstring); \
-                return 1; \
+                break; \
             } \
         } while(0)
 #define DO_UNCONVERT(sockaddr, ipstring_buf) do { \
             if (inet_ntop(AF_INET, &(sockaddr.sin_addr), ipstring_buf, INET_ADDRSTRLEN) == NULL) { \
                 perror("inet_ntop"); \
-                return 1; \
+                break; \
             } \
         } while(0)
 #pragma endregion
@@ -119,12 +118,15 @@
     #define MSG_SEG_1       0x41435253  // 'SRCA' Demande de surcharge avec retour d'activité
     #define MSG_SEG_1A      0x54434152  // 'RACT' Retour d'activité
     // Extensions
-    #define MSG_EXT_1       0x44544341  // 'ACTD' Demande d'activité amont
     #define MSG_EXT_1A      0x50544341  // 'ACTP' Cas activité amont positive
-    #define MSG_EXT_1A1     0x53435253  // 'SRCS' Demande de surcharge simple
-    #define MSG_EXT_1B      0x4E544341  // 'ACTN' Cas activité amont nulle
-    #define MSG_EXT_1B1     0x41545244  // 'DRTA' Demande de rétroactivité
-    #define MSG_EXT_1B1A    0x41544552  // 'RETA' Reponse niveau d'activité
+    #define MSG_EXT_1B      0x53435253  // 'SRCS' Demande de surcharge simple
+    #define MSG_EXT_2A      0x41545244  // 'DRTA' Demande de rétroactivité
+    #define MSG_EXT_2B      0x41544552  // 'RETA' Reponse niveau d'activité
+
+
+    #define MSG_ACT_1       0x56544341  // 'ACTV' Demande d'activité amont
+
+
     // Divers
     #define MSG_DACT        0x54434151  // 'QACT' Demande de retour d'activité
     #define MSG_IERR        0x49525245  // 'ERRI' Info d'erreur
@@ -224,6 +226,7 @@
     #define OCP_L_DST_U_4 20
 // ----- offsets pulseurs
     // ! Type STEV 1 0
+    #define OCP_P_ETATIT_1 1
     #define OCP_P_CHARGI_2 8
     #define OCP_P_SEUIL_1 10
     #define OCP_P_BSYNV_1 11
@@ -255,8 +258,10 @@
     #define OCP_N_PPLAN_1 13
     #define OCP_N_PAPIC_1 14
     #define OCP_N_PPANI_1 15
-    #define OCP_N_PAXON_1 22
-    #define OCP_N_ORIENT_1 23
+                #define OCP_N_DST_N_4 16
+                #define OCP_N_DST_U_4 20
+    #define OCP_N_PAXON_1 24
+    #define OCP_N_ORIENT_1 25
 // ----- offsets extensions axonales
     // ! Type STEV 1 0
     #define OCP_E_TEVOE_1 1
@@ -268,8 +273,10 @@
     #define OCP_E_BSYNM_1 7
     #define OCP_E_DST_N_4 8
     #define OCP_E_DST_U_4 12
-    #define OCP_E_ANT_N_4 16
-    #define OCP_E_ANT_U_4 20
+                #define OCP_E_ANT_N_4 16 // à supprimer
+                #define OCP_E_ANT_U_4 20 // à supprimer
+                #define OCP_E_SUI_N_4 16
+                #define OCP_E_SUI_U_4 20
     #define OCP_E_PREXT_1 24
     // N/D_7 25
 // ------------------------- Tailles et offsets utilisateurs
@@ -495,6 +502,7 @@ const char* portions_prsb_text = "Persistance de base : ";
 const char* portions_pamm_text = "Portion d acces memoire : ";
 // specifiques pulseurs
 const char* portions_chro_text = "Chrono actuel : ";
+const char* portions_etat_text = "Etat interne : ";
 const char* portions_chrl_text = "Limite chrono : ";
 const char* portions_psyn_text = "Potentiel synaptique restant : ";
 const char* portions_pseg_text = "Potentiel segments restants : ";
@@ -556,10 +564,6 @@ const char* portions_antu_text = "Antecedant utilisateur : ";
     __declspec(align(8)) uint8_t transTab_u15_log_to_u8[32768] = { 255 };
     __declspec(align(8)) uint8_t transTab_u16_log_to_u8[65536] = { 255 };
     // pour initialisation cerveau
-    // triplets portions
-    prt_xyz pxyz_port;
-    prt_xyz pxyz_srce;
-    prt_xyz pxyz_dest;
     prt_xyz pxyz_null = { 0, 0, 0 };
 // gestion
     uint8_t mode_pas_a_pas = 1;
@@ -693,7 +697,7 @@ void ecrire_messages_console();
 void CleanupConsole();
 // creation intiale de reseaux
 void sub_creer_portion_datasource_4(prt_xyz port, uint64_t addr, uint16_t nmbr, uint8_t larg);
-void sub_creer_reseau(prt_xyz port, uint8_t type, prt_xyz ante, uint32_t usucc, prt_xyz succ, uint16_t nb_x, uint16_t nb_y, uint16_t nb_z, char pas);
+void sub_creer_reseau(prt_xyz port, uint8_t type, prt_xyz ante, uint32_t usuiv, prt_xyz suiv, uint32_t usucc, prt_xyz succ, uint16_t nb_x, uint16_t nb_y, uint16_t nb_z, char pas);
 // pour portions
 void verifier_portions();
 void ajouter_note(uint32_t dmdr_usr, uint32_t dmdr_prt, uint32_t demande, uint32_t parametre, uint32_t dest_usr, uint32_t dest_prt);
@@ -795,226 +799,249 @@ int main(int argc, char* argv[]) {
 #pragma region // ------------------------------------------------------------------------- INITIALISATION DU CERVEAU
     uint32_t uid_standard = uid_me_0;
     uint32_t uid_external = uid_mine;
-    // uint32_t special_uId = PackId_2;
+    uint32_t uid_not_used = -1;
+    //
+    uint64_t adresse;
+    prt_xyz pxyz_srce; // local
+    prt_xyz pxyz_port;
+    prt_xyz pxyz_suiv; // local
+    prt_xyz pxyz_dest;
     // ; =============================================== COUCHE 0 (Data, Lecteurs, Pulseurs)
-        // ; --------------- source de données texte en 1,0,0 POSITION IMPERATIVE => pour chargement de structure.crv
+    // ; --------------- source de données texte en 1,0,0 POSITION IMPERATIVE => pour chargement de structure.crv
     pxyz_port = (prt_xyz){ 1, 0, 0 };
-    uint64_t adresse = (uint64_t)(uintptr_t)rawData_Texte;
+    adresse = (uint64_t)(uintptr_t)rawData_Texte;
     sub_creer_portion_datasource_4(pxyz_port, adresse, longueur_Texte, 1);
+    /*
     // ; --------------- réseau de lecteurs à gauche ->1
     pxyz_port = (prt_xyz){ 5, 5, 0 };
     pxyz_srce = (prt_xyz){ 1, 0, 0 };
     pxyz_dest = (prt_xyz){ 5, 5, 1 };
-    sub_creer_reseau(pxyz_port, TYPE_LECTEUR, pxyz_srce, uid_standard, pxyz_dest, 250, 200, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_LECTEUR, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 250, 200, 1, 1);
     // ; --------------- réseau de pulseurs à droite ->1
     pxyz_port = (prt_xyz){ 260, 45, 0 };
     pxyz_dest = (prt_xyz){ 260, 45, 1 };
-    sub_creer_reseau(pxyz_port, TYPE_PULSEUR, pxyz_null, uid_standard, pxyz_dest, 250, 210, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_PULSEUR, pxyz_null, pxyz_null, uid_standard, pxyz_dest, 250, 210, 1, 1);
+    */
+
 
     // ; =============================================== CHAINE DE TESTS SUR COUCHE UNIQUE - VIA INTERNE / EXTERNE
     uint16_t test_pos = 5;
-    uint32_t uid_test = uid_standard;
+    uint32_t uid_worktest = uid_standard;
     for (int key = 0; key < 2; key++) {
-
-        // ; --------------- lecteurs
+        // ; --------------- pulseurs
         pxyz_port = (prt_xyz){ 270, test_pos, 0 };
         pxyz_srce = (prt_xyz){ 1, 0, 0 };
-        pxyz_dest = (prt_xyz){ 290, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_LECTEUR, pxyz_srce, uid_test, pxyz_dest, 15, 15, 1, 1);
-        // ; --------------- segments dendritiques
+        pxyz_dest = (prt_xyz){ 490, test_pos, 0 };
+        sub_creer_reseau(pxyz_port, TYPE_PULSEUR,           pxyz_srce,      uid_not_used, pxyz_null,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
+        // ; --------------- lecteurs
         pxyz_port = (prt_xyz){ 290, test_pos, 0 };
+        pxyz_srce = (prt_xyz){ 1, 0, 0 };
         pxyz_dest = (prt_xyz){ 310, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, uid_test, pxyz_dest, 15, 15, 1, 1);
-        // ; ------------- neurones de réception
+        sub_creer_reseau(pxyz_port, TYPE_LECTEUR,           pxyz_srce,      uid_not_used, pxyz_null,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
+        // ; --------------- segments dendritiques
         pxyz_port = (prt_xyz){ 310, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_test, pxyz_null, 15, 15, 1, 1);
-
-        // ; --------------- extensions axonales
+        pxyz_dest = (prt_xyz){ 330, test_pos, 0 };
+        sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET,   pxyz_null,      uid_not_used, pxyz_null,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
+        // ; ------------- neurones de réception
         pxyz_port = (prt_xyz){ 330, test_pos, 0 };
-        pxyz_srce = (prt_xyz){ 310, test_pos, 0 };
-        pxyz_dest = (prt_xyz){ 350, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_test, pxyz_dest, 15, 15, 1, 1);
-        // ; --------------- neurones finales
-        pxyz_port = (prt_xyz){ 350, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_test, pxyz_null, 15, 15, 1, 1);
-
+        pxyz_suiv = (prt_xyz){ 350, test_pos, 0 };
+        sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET,   pxyz_null,      uid_worktest, pxyz_suiv,    uid_not_used, pxyz_null, 15, 15, 1, 1);
         // ; --------------- extensions axonales
+        pxyz_port = (prt_xyz){ 350, test_pos, 0 };
+        pxyz_suiv = pxyz_null;
+        pxyz_dest = (prt_xyz){ 370, test_pos, 0 };
+        sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_null,      uid_worktest, pxyz_suiv,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
+        // ; --------------- neurones finales
         pxyz_port = (prt_xyz){ 370, test_pos, 0 };
-        pxyz_srce = (prt_xyz){ 350, test_pos, 0 };
-        pxyz_dest = (prt_xyz){ 410, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_test, pxyz_dest, 15, 15, 1, 1);
+        pxyz_suiv = (prt_xyz){ 390, test_pos, 0 };
+        sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET,   pxyz_null,      uid_worktest, pxyz_suiv,    uid_not_used, pxyz_null, 15, 15, 1, 1);
         // ; --------------- extensions axonales
         pxyz_port = (prt_xyz){ 390, test_pos, 0 };
-        pxyz_srce = (prt_xyz){ 370, test_pos, 0 };
-        pxyz_dest = (prt_xyz){ 410, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_test, pxyz_dest, 15, 15, 1, 1);
-        // ; --------------- segments dendritiques
-        pxyz_port = (prt_xyz){ 410, test_pos, 0 };
+        pxyz_suiv = (prt_xyz){ 410, test_pos, 0 };
         pxyz_dest = (prt_xyz){ 430, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, uid_test, pxyz_dest, 15, 15, 1, 1);
+        sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_null,      uid_worktest, pxyz_suiv,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
+        // ; --------------- extensions axonales
+        pxyz_port = (prt_xyz){ 410, test_pos, 0 };
+        pxyz_suiv = pxyz_null;
+        pxyz_dest = (prt_xyz){ 430, test_pos, 0 };
+        sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_null,      uid_worktest, pxyz_suiv,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
         // ; --------------- segments dendritiques
         pxyz_port = (prt_xyz){ 430, test_pos, 0 };
         pxyz_dest = (prt_xyz){ 450, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, uid_test, pxyz_dest, 15, 15, 1, 1);
-        // ; ------------- neurones de réception
+        sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null,        uid_not_used, pxyz_null,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
+        // ; --------------- segments dendritiques
         pxyz_port = (prt_xyz){ 450, test_pos, 0 };
-        sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_test, pxyz_null, 15, 15, 1, 1);
+        pxyz_dest = (prt_xyz){ 470, test_pos, 0 };
+        sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null,        uid_not_used, pxyz_null,    uid_worktest, pxyz_dest, 15, 15, 1, 1);
+        // ; ------------- neurones de réception
+        pxyz_port = (prt_xyz){ 470, test_pos, 0 };
+        pxyz_suiv = pxyz_null;
+        sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null,        uid_worktest, pxyz_suiv,    uid_not_used, pxyz_null, 15, 15, 1, 1);
+        // ; ------------- neurones de réception pulseurs initiaux
+        pxyz_port = (prt_xyz){ 490, test_pos, 0 };
+        pxyz_suiv = pxyz_null;
+        sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_worktest, pxyz_suiv, uid_not_used, pxyz_null, 15, 15, 1, 1);
 
         // CHANGEMENT DES PARAMETRES
         test_pos = 25;
-        uid_test = uid_external;
+        uid_worktest = uid_external;
     }
+
+    /*
 
     // ; =============================================== CREATIONS PAR RESEAUX (couches 1 à 31)
     // ; -------------------------------------------------------------------------------- Pile simple
     // ; 1 --------------- réseau de neurones
     pxyz_port = (prt_xyz){ 5, 5, 1 };
-    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
     // ; 2 --------------- réseau d'extensions axonales 1-> ->3
     pxyz_port = (prt_xyz){ 5, 5, 2 };
     pxyz_srce = (prt_xyz){ 5, 5, 1 };
     pxyz_dest = (prt_xyz){ 5, 5, 3 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; 3 --------------- réseau de segments dendritiques ->4
     pxyz_port = (prt_xyz){ 5, 5, 3 };
     pxyz_dest = (prt_xyz){ 5, 5, 4 };
-    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; 4 --------------- réseau de neurones
     pxyz_port = (prt_xyz){ 5, 5, 4 };
-    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
     // ; -------------------------------------------------------------------------------- Diffusion 2x2
         // ; 5 --------------- réseau d'extensions axonales 4-> ->9
     pxyz_port = (prt_xyz){ 5, 5, 5 };
     pxyz_srce = (prt_xyz){ 5, 5, 4 };
     pxyz_dest = (prt_xyz){ 5, 5, 9 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 504, 249, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 504, 249, 1, 1);
     // ; 6 --------------- réseau d'extensions axonales 4-> ->9
     pxyz_port = (prt_xyz){ 5, 5, 6 };
     pxyz_srce = (prt_xyz){ 5, 5, 4 };
     pxyz_dest = (prt_xyz){ 5, 6, 9 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 504, 249, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 504, 249, 1, 1);
     // ; 7 --------------- réseau d'extensions axonales 4-> ->9
     pxyz_port = (prt_xyz){ 5, 5, 7 };
     pxyz_srce = (prt_xyz){ 5, 5, 4 };
     pxyz_dest = (prt_xyz){ 6, 5, 9 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 504, 249, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 504, 249, 1, 1);
     // ; 8 --------------- réseau d'extensions axonales 4-> ->9
     pxyz_port = (prt_xyz){ 5, 5, 8 };
     pxyz_srce = (prt_xyz){ 5, 5, 4 };
     pxyz_dest = (prt_xyz){ 6, 6, 9 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 504, 249, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 504, 249, 1, 1);
     // ; -------------------------------------------------------------------------------- Neurones simples
         // ; 9 --------------- réseau de neurones
     pxyz_port = (prt_xyz){ 5, 5, 9 };
-    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
     // ; -------------------------------------------------------------------------------- Diffusion 3x3
         // ; 10 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 10 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 5, 5, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 11 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 11 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 5, 6, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 12 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 12 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 5, 7, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 13 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 13 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 6, 5, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 14 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 14 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 6, 6, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 15 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 15 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 6, 7, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 16 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 16 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 7, 5, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 17 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 17 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 7, 6, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; 18 --------------- réseau d'extensions axonales 9-> ->19
     pxyz_port = (prt_xyz){ 5, 5, 18 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 7, 7, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 503, 248, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 503, 248, 1, 1);
     // ; -------------------------------------------------------------------------------- Pile minimale
         // ; 19 --------------- réseau de neurones
     pxyz_port = (prt_xyz){ 5, 5, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
     // ; 20 --------------- réseau d'extensions axonales 19-> ->21
     pxyz_port = (prt_xyz){ 5, 5, 20 };
     pxyz_srce = (prt_xyz){ 5, 5, 19 };
     pxyz_dest = (prt_xyz){ 5, 5, 21 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; -------------------------------------------------------------------------------- Chaine dendritique
         // ; 21 --------------- réseau de segments dendritiques ->22
     pxyz_port = (prt_xyz){ 5, 5, 21 };
     pxyz_dest = (prt_xyz){ 5, 5, 22 };
-    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; 22 --------------- réseau de segments dendritiques ->23
     pxyz_port = (prt_xyz){ 5, 5, 22 };
     pxyz_dest = (prt_xyz){ 5, 5, 23 };
-    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; 23 --------------- réseau de segments dendritiques ->24
     pxyz_port = (prt_xyz){ 5, 5, 23 };
     pxyz_dest = (prt_xyz){ 5, 5, 24 };
-    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_SEGMENT_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; -------------------------------------------------------------------------------- Neurones simples
         // ; 24 --------------- réseau de neurones
     pxyz_port = (prt_xyz){ 5, 5, 24 };
-    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
     // ; -------------------------------------------------------------------------------- Concentration axonale
         // ; 25 --------------- réseau d'extensions axonales 4-> ->28
     pxyz_port = (prt_xyz){ 5, 5, 25 };
     pxyz_srce = (prt_xyz){ 5, 5, 4 };
     pxyz_dest = (prt_xyz){ 5, 5, 28 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; 26 --------------- réseau d'extensions axonales 9-> ->29
     pxyz_port = (prt_xyz){ 5, 5, 26 };
     pxyz_srce = (prt_xyz){ 5, 5, 9 };
     pxyz_dest = (prt_xyz){ 5, 5, 28 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; 27 --------------- réseau d'extensions axonales 19-> ->29
     pxyz_port = (prt_xyz){ 5, 5, 27 };
     pxyz_srce = (prt_xyz){ 5, 5, 19 };
     pxyz_dest = (prt_xyz){ 5, 5, 28 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 505, 250, 1, 1);
     // ; -------------------------------------------------------------------------------- Neurones simples
         // ; 28 --------------- réseau de neurones
     pxyz_port = (prt_xyz){ 5, 5, 28 };
-    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_NEURONE_COMPLET, pxyz_null, pxyz_null, uid_standard, pxyz_null, 505, 250, 1, 1);
     // ; -------------------------------------------------------------------------------- Rétro-influx divers
         // ; 29 --------------- réseau d'extensions axonales 28-> ->1
     pxyz_port = (prt_xyz){ 100, 50, 29 };
     pxyz_srce = (prt_xyz){ 100, 50, 28 };
     pxyz_dest = (prt_xyz){ 100, 50, 1 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 300, 40, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 300, 40, 1, 1);
     // ; 30 --------------- réseau d'extensions axonales 28-> ->9
     pxyz_port = (prt_xyz){ 100, 150, 30 };
     pxyz_srce = (prt_xyz){ 100, 150, 28 };
     pxyz_dest = (prt_xyz){ 100, 150, 9 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 300, 40, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 300, 40, 1, 1);
     // ; 31 --------------- réseau d'extensions axonales 28-> ->19
     pxyz_port = (prt_xyz){ 100, 150, 31 };
     pxyz_srce = (prt_xyz){ 100, 150, 28 };
     pxyz_dest = (prt_xyz){ 100, 150, 19 };
-    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, uid_standard, pxyz_dest, 300, 40, 1, 1);
+    sub_creer_reseau(pxyz_port, TYPE_EXTENSION_COMPLET, pxyz_srce, pxyz_null, uid_standard, pxyz_dest, 300, 40, 1, 1);
+
+    */
+
 #pragma endregion
 #pragma region // ------------------------------------------------------------------------- SOCKETS THREADS EVENEMENTS
     // -------------------- Initialisation de WinSock
@@ -1228,7 +1255,6 @@ int main(int argc, char* argv[]) {
                     duree_cycle = (uint64_t)(1000 * (fin_cycle - debut_cycle) / CLOCKS_PER_SEC);
                 }
                 // -------------------------------------------------------------------------------------------------
-    #if USE_NOTES
                 // Si envoi activé
                 if (do_send) {
                     // Déclenchement du thread d'expedition => traitement de la pile notesStack
@@ -1314,7 +1340,6 @@ int main(int argc, char* argv[]) {
                     // Détruire les messages reçus
                     receiveStackIndex[1 - receiveStackToFill] = 0;
                 }
-    #endif
                 // -------------------------------------------------------------------------------------------------
 #pragma endregion
 #pragma region // ------------------------------------------------------------------------------- BOUCLAGES
@@ -1424,133 +1449,155 @@ void verifier_portions() {
     for (uint32_t portion = 0; portion < DIMENSION_Z * DIMENSION_Y * DIMENSION_X; portion++) {
         uint8_t typestev = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_TYPESTEV_1);
         switch (typestev) {
-        case TYPE_LECTEUR: {
-            uint32_t portAccesMemU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_PAM_U_4);
-            if (portAccesMemU == 0) {
-                uint32_t portAccesMemN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_PAM_N_4);
-                if (portAccesMemN == 0) {
-                    erreurCibleNulle++;
+            case TYPE_LECTEUR: {
+                uint32_t portAccesMemU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_PAM_U_4);
+                if (portAccesMemU != 0) {
+                    ciblesExternes++;
                 }
                 else {
-                    uint8_t typeSource = U8_FROM(crvDatas, TAI_CRVPS, portAccesMemN, OCP_TYPESTEV_1);
-                    if (typeSource == TYPE_SOURCE) {
-                        ciblesValidees++;
+                    uint32_t portAccesMemN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_PAM_N_4);
+                    if (portAccesMemN == 0) {
+                        erreurCibleNulle++;
                     }
                     else {
-                        erreurCibleIncoherente++;
-                    }
+                        uint8_t typeSource = U8_FROM(crvDatas, TAI_CRVPS, portAccesMemN, OCP_TYPESTEV_1);
+                        if (typeSource == TYPE_SOURCE) {
+                            // ciblesValidees++; // A RAJOUTER !!!
+                        }
+                        else {
+                            erreurCibleIncoherente++;
+                        }
 
+                    }
                 }
-            }
-            else {
-                ciblesExternes++;
-            }
-            uint32_t portDestinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_DST_U_4);
-            if (portDestinationU == 0) {
-                uint32_t portDestinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_DST_N_4);
-                if (portDestinationN == 0) {
-                    erreurCibleNulle++;
+                uint32_t portDestinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_DST_U_4);
+                if (portDestinationU != 0) {
+                    ciblesExternes++;
                 }
                 else {
-                    uint8_t typeDestin = U8_FROM(crvDatas, TAI_CRVPS, portDestinationN, OCP_TYPESTEV_1);
-                    if (typeDestin == TYPE_SEGMENT_COMPLET || typeDestin == TYPE_NEURONE_COMPLET) {
-                        ciblesValidees++;
+                    uint32_t portDestinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_DST_N_4);
+                    if (portDestinationN == 0) {
+                        erreurCibleNulle++;
                     }
                     else {
-                        erreurCibleIncoherente++;
+                        uint8_t typeDestin = U8_FROM(crvDatas, TAI_CRVPS, portDestinationN, OCP_TYPESTEV_1);
+                        if (typeDestin == TYPE_SEGMENT_COMPLET || typeDestin == TYPE_NEURONE_COMPLET) {
+                            ciblesValidees++;
+                        }
+                        else {
+                            erreurCibleIncoherente++;
+                        }
                     }
                 }
+                break;
             }
-            else {
-                ciblesExternes++;
-            }
-            break;
-        }
-        case TYPE_PULSEUR: {
-            uint32_t portDestinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_U_4);
-            if (portDestinationU == 0) {
-                uint32_t portDestinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_N_4);
-                if (portDestinationN == 0) {
-                    erreurCibleNulle++;
+            case TYPE_PULSEUR: {
+                uint32_t portDestinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_U_4);
+                if (portDestinationU != 0) {
+                    ciblesExternes++;
                 }
                 else {
-                    uint8_t typeDestin = U8_FROM(crvDatas, TAI_CRVPS, portDestinationN, OCP_TYPESTEV_1);
-                    if (typeDestin == TYPE_SEGMENT_COMPLET || typeDestin == TYPE_NEURONE_COMPLET) {
-                        ciblesValidees++;
+                    uint32_t portDestinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_N_4);
+                    if (portDestinationN == 0) {
+                        erreurCibleNulle++;
                     }
                     else {
-                        erreurCibleIncoherente++;
+                        uint8_t typeDestin = U8_FROM(crvDatas, TAI_CRVPS, portDestinationN, OCP_TYPESTEV_1);
+                        if (typeDestin == TYPE_SEGMENT_COMPLET || typeDestin == TYPE_NEURONE_COMPLET) {
+                            ciblesValidees++;
+                        }
+                        else {
+                            erreurCibleIncoherente++;
+                        }
                     }
                 }
+                break;
             }
-            else {
-                ciblesExternes++;
-            }
-            break;
-        }
-        case TYPE_SEGMENT_COMPLET: {
-            uint32_t portSuivantU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_U_4);
-            if (portSuivantU == 0) {
-                uint32_t portSuivantN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_N_4);
-                if (portSuivantN == 0) {
-                    erreurCibleNulle++;
+            case TYPE_SEGMENT_COMPLET: {
+                uint32_t portSuivantU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_U_4);
+                if (portSuivantU != 0) {
+                    ciblesExternes++;
                 }
                 else {
-                    uint8_t typeSuivant = U8_FROM(crvDatas, TAI_CRVPS, portSuivantN, OCP_TYPESTEV_1);
-                    if (typeSuivant == TYPE_SEGMENT_COMPLET || typeSuivant == TYPE_NEURONE_COMPLET) {
-                        ciblesValidees++;
+                    uint32_t portSuivantN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_N_4);
+                    if (portSuivantN == 0) {
+                        erreurCibleNulle++;
                     }
                     else {
-                        erreurCibleIncoherente++;
+                        uint8_t typeSuivant = U8_FROM(crvDatas, TAI_CRVPS, portSuivantN, OCP_TYPESTEV_1);
+                        if (typeSuivant == TYPE_SEGMENT_COMPLET || typeSuivant == TYPE_NEURONE_COMPLET) {
+                            ciblesValidees++;
+                        }
+                        else {
+                            erreurCibleIncoherente++;
+                        }
                     }
                 }
+                break;
             }
-            else {
-                ciblesExternes++;
-            }
-            break;
-        }
-        case TYPE_EXTENSION_COMPLET: {
-            uint32_t portAntecedentU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_ANT_U_4);
-            if (portAntecedentU == 0) {
-                uint32_t portAntecedentN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_ANT_N_4);
-                if (portAntecedentN == 0) {
-                    erreurCibleNulle++;
+            case TYPE_NEURONE_COMPLET: {
+                uint32_t portSuivantU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_U_4);
+                if (portSuivantU != 0) {
+                    ciblesExternes++;
                 }
                 else {
-                    uint8_t typeAntec = U8_FROM(crvDatas, TAI_CRVPS, portAntecedentN, OCP_TYPESTEV_1);
-                    if (typeAntec == TYPE_NEURONE_COMPLET || typeAntec == TYPE_EXTENSION_COMPLET) {
-                        ciblesValidees++;
+                    uint32_t portSuivantN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_N_4);
+                    if (portSuivantN == 0) {
+                        erreurCibleNulle++;
                     }
                     else {
-                        erreurCibleIncoherente++;
+                        uint8_t typeSuivant = U8_FROM(crvDatas, TAI_CRVPS, portSuivantN, OCP_TYPESTEV_1);
+                        if (typeSuivant == TYPE_EXTENSION_COMPLET) {
+                            ciblesValidees++;
+                        }
+                        else {
+                            erreurCibleIncoherente++;
+                        }
                     }
                 }
+                break;
             }
-            else {
-                ciblesExternes++;
-            }
-            uint32_t portDestinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_U_4);
-            if (portDestinationU == 0) {
-                uint32_t portDestinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4);
-                if (portDestinationN == 0) {
-                    erreurCibleNulle++;
+            case TYPE_EXTENSION_COMPLET: {
+                uint32_t portSuivanteU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_U_4);
+                if (portSuivanteU != 0) {
+                    ciblesExternes++;
                 }
                 else {
-                    uint8_t typeDestin = U8_FROM(crvDatas, TAI_CRVPS, portDestinationN, OCP_TYPESTEV_1);
-                    if (typeDestin == TYPE_SEGMENT_COMPLET || typeDestin == TYPE_NEURONE_COMPLET) {
-                        ciblesValidees++;
+                    uint32_t portSuivanteN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_N_4);
+                    if (portSuivanteN != 0) {
+                        uint8_t typeSuivante = U8_FROM(crvDatas, TAI_CRVPS, portSuivanteN, OCP_TYPESTEV_1);
+                        if (typeSuivante == TYPE_EXTENSION_COMPLET) {
+                            ciblesValidees++;
+                        }
+                        else {
+                            erreurCibleIncoherente++;
+                        }
                     }
                     else {
-                        erreurCibleIncoherente++;
+                        ciblesValidees++; // validation si la suivante est 0
                     }
                 }
+                uint32_t portDestinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_U_4);
+                if (portDestinationU != 0) {
+                    ciblesExternes++;
+                }
+                else {
+                    uint32_t portDestinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4);
+                    if (portDestinationN == 0) {
+                        erreurCibleNulle++;
+                    }
+                    else {
+                        uint8_t typeDestin = U8_FROM(crvDatas, TAI_CRVPS, portDestinationN, OCP_TYPESTEV_1);
+                        if (typeDestin == TYPE_SEGMENT_COMPLET || typeDestin == TYPE_NEURONE_COMPLET) {
+                            ciblesValidees++;
+                        }
+                        else {
+                            erreurCibleIncoherente++;
+                        }
+                    }
+                }
+                break;
             }
-            else {
-                ciblesExternes++;
-            }
-            break;
-        }
         }
     }
 }
@@ -1601,9 +1648,11 @@ void sub_creer_segment_dendritique(prt_xyz port, uint8_t typeSegm, uint32_t dest
     FOR_S16_TO(crvDatas, TAI_CRVPS, portion, OCP_S_CHARG2_2) = CHARGE_INVALIDE;
     FOR_S16_TO(crvDatas, TAI_CRVPS, portion, OCP_S_CHARG3_2) = CHARGE_INVALIDE;
 }
-void sub_creer_portion_neurone(prt_xyz port, uint8_t typeNeur, uint8_t orient, uint8_t pRay, uint8_t pPlan, uint8_t pApi, uint8_t pPan, uint8_t pAxo, uint8_t puisSeuil, uint8_t baseRef) {
+void sub_creer_portion_neurone(prt_xyz port, uint8_t typeNeur, uint32_t suiv_u, prt_xyz suiv, uint8_t orient, uint8_t pRay, uint8_t pPlan, uint8_t pApi, uint8_t pPan, uint8_t pAxo, uint8_t puisSeuil, uint8_t baseRef) {
     uint32_t portion = xyz_to_u32(port);
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_TYPESTEV_1) = typeNeur; // type de portion
+    FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_N_DST_N_4) = xyz_to_u32(suiv); // suivante (extension)
+    FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_N_DST_U_4) = suiv_u; // utilisateur suivante
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_N_ORIENT_1) = orient; // orientation dendritique
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_N_PRAYO_1) = pRay; // potentiel dendrites rayonnantes
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_N_PPLAN_1) = pPlan; // potentiel dendrites planes
@@ -1613,7 +1662,7 @@ void sub_creer_portion_neurone(prt_xyz port, uint8_t typeNeur, uint8_t orient, u
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_N_SEUIL_1) = puisSeuil; // puissance seuil charge
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_N_BREFR_1) = baseRef; // base refractaire
 }
-void sub_creer_extension_axonale(prt_xyz port, uint8_t typeExtA, prt_xyz ante, uint32_t dest_u, prt_xyz dest, uint8_t cptTempA, uint8_t potAxoR, uint8_t masBlocB, int8_t valBlocB) {
+void sub_creer_extension_axonale(prt_xyz port, uint8_t typeExtA, uint32_t suiv_u, prt_xyz suiv, uint32_t dest_u, prt_xyz dest, uint8_t cptTempA, uint8_t potAxoR, uint8_t masBlocB, int8_t valBlocB) {
     uint32_t portion = xyz_to_u32(port);
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_TYPESTEV_1) = typeExtA; // valeurs
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_E_TEVOE_1) = 0; // N/U 2
@@ -1622,29 +1671,36 @@ void sub_creer_extension_axonale(prt_xyz port, uint8_t typeExtA, prt_xyz ante, u
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_E_BSYNM_1) = masBlocB; // masse du bloc de boutons
     FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4) = xyz_to_u32(dest); // destination (segment ou neurone)
     FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_E_DST_U_4) = dest_u; // utilisateur destinataire
-    FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_E_ANT_N_4) = xyz_to_u32(ante); // antecedent (neurone)
-    FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_E_ANT_U_4) = 0; // meme utilisateur antecedent
+    FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_N_4) = xyz_to_u32(suiv); // suivante (extension)
+    FOR_U32_TO(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_U_4) = suiv_u; // meme utilisateur suivante
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_E_PREXT_1) = potAxoR; // potentiel d'extension axonale
 }
-void sub_creer_reseau(prt_xyz port, uint8_t typP, prt_xyz ante, uint32_t succ_u, prt_xyz succ, uint16_t nb_x, uint16_t nb_y, uint16_t nb_z, char pas) {
+void sub_creer_reseau(prt_xyz port, uint8_t typP, prt_xyz ante, uint32_t suiv_u, prt_xyz suiv, uint32_t succ_u, prt_xyz succ, uint16_t nb_x, uint16_t nb_y, uint16_t nb_z, char pas) {
     prt_xyz portion = pxyz_null;
-    prt_xyz antecedente = pxyz_null;
+    uint32_t suivant = suiv_u;
+    prt_xyz suivante = pxyz_null;
     uint32_t successeur = succ_u;
     prt_xyz successeure = pxyz_null;
     uint16_t compteur = 0;
     for (int z = 0; z < nb_z; z++) {
         portion.z = port.z + z * pas;
-        antecedente.z = ante.z + z * pas;
+        suivante.z = suiv.z + z * pas;
         successeure.z = succ.z + z * pas;
         for (int y = 0; y < nb_y; y++) {
             portion.y = port.y + y * pas;
-            antecedente.y = ante.y + y * pas;
+            suivante.y = suiv.y + y * pas;
             successeure.y = succ.y + y * pas;
             for (int x = 0; x < nb_x; x++) {
                 portion.x = port.x + x * pas;
-                antecedente.x = ante.x + x * pas;
+                suivante.x = suiv.x + x * pas;
                 successeure.x = succ.x + x * pas;
                 compteur++;
+                if (xyz_to_u32(suiv) == xyz_to_u32(pxyz_null)) {
+                    suivante = pxyz_null;
+                }
+                if (xyz_to_u32(succ) == xyz_to_u32(pxyz_null)) {
+                    successeure = pxyz_null;
+                }
                 switch (typP) {
                 case TYPE_LECTEUR:
                     sub_creer_portion_lecteur(portion, ante, successeur, successeure, compteur, 0, 1, VALEUR_STANDARD_BLOCS_BOUTONS);
@@ -1656,10 +1712,10 @@ void sub_creer_reseau(prt_xyz port, uint8_t typP, prt_xyz ante, uint32_t succ_u,
                     sub_creer_segment_dendritique(portion, typP, successeur, successeure, 1, 0, 0);
                     break;
                 case TYPE_NEURONE_COMPLET:
-                    sub_creer_portion_neurone(portion, typP, 0, 0, 0, 0, 0, 0, PUISSANCE_SEUIL_NEURONES, VS_BREFRC);
+                    sub_creer_portion_neurone(portion, typP, suivant, suivante, 0, 0, 0, 0, 0, 0, PUISSANCE_SEUIL_NEURONES, VS_BREFRC);
                     break;
                 case TYPE_EXTENSION_COMPLET:
-                    sub_creer_extension_axonale(portion, typP, antecedente, successeur, successeure, 1, 0, MASSE_STANDARD_BLOCS_BOUTONS, VALEUR_STANDARD_BLOCS_BOUTONS);
+                    sub_creer_extension_axonale(portion, typP, suivant, suivante, successeur, successeure, 1, 0, MASSE_STANDARD_BLOCS_BOUTONS, VALEUR_STANDARD_BLOCS_BOUTONS);
                     break;
                 }
             }
@@ -1739,42 +1795,71 @@ void initialize_data() {
     }
 }
 void ajouter_note(uint32_t dmdr_usr, uint32_t dmdr_prt, uint32_t demande, uint32_t parametre, uint32_t dest_usr, uint32_t dest_prt) {
-    #if USE_NOTES
-        if (dest_usr == 0) { // note locale ; émetteur & destinataire = 0
-            uint32_t nbrMess = U32_FROM(localDests[localStackToFill], TAI_LOC_DST, dest_prt, OLD_NMSGS_4);
-            if (localStackIndex[localStackToFill] < (LCL_STACK_SIZE - 1) && nbrMess < (LCL_MAX_MSG_PER_DST - 1)) {
-                // ajouter la note
-                FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_EMM_4) = dmdr_prt;
-                FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_DEMC_4) = demande;
-                FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_DEMP_4) = parametre;
-                FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_DST_4) = dest_prt;
-                // incrementation du nombre de messages pour cette portion
-                FOR_U32_TO(localDests[localStackToFill], TAI_LOC_DST, dest_prt, OLD_NMSGS_4) = nbrMess + 1;
-                localStackIndex[localStackToFill]++;
-            }
-            else {
-                cumulNotesLocalesEnExces++;
-            }
+    if (dest_usr == 0) { // note locale ; émetteur & destinataire = 0
+        uint32_t nbrMess = U32_FROM(localDests[localStackToFill], TAI_LOC_DST, dest_prt, OLD_NMSGS_4);
+        if (localStackIndex[localStackToFill] < (LCL_STACK_SIZE - 1) && nbrMess < (LCL_MAX_MSG_PER_DST - 1)) {
+            // ajouter la note
+            FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_EMM_4) = dmdr_prt;
+            FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_DEMC_4) = demande;
+            FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_DEMP_4) = parametre;
+            FOR_U32_TO(localNotesStack[localStackToFill], TAI_LOC_NOT, localStackIndex[localStackToFill], OLN_DST_4) = dest_prt;
+            // incrementation du nombre de messages pour cette portion
+            FOR_U32_TO(localDests[localStackToFill], TAI_LOC_DST, dest_prt, OLD_NMSGS_4) = nbrMess + 1;
+            localStackIndex[localStackToFill]++;
         }
-        else { // note_à envoyer
-            uint64_t nbrMess = U64_FROM(toSendUsers[toSendStackToFill], TAI_SND_USR, dest_usr, OSU_NMES_8);
-            if (toSendStackIndex[toSendStackToFill] < (SND_STACK_SIZE - 1) && nbrMess < (SND_MAX_MSG_PER_DST - 1)) {
-                // ajouter la note
-                FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_EMMU_4) = dmdr_usr;
-                FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_EMMP_4) = dmdr_prt;
-                FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DEMC_4) = demande;
-                FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DEMP_4) = parametre;
-                FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DESU_4) = dest_usr;
-                FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DESP_4) = dest_prt;
-                // incrementation du nombre de messages pour cet utilisateur
-                FOR_U64_TO(toSendUsers[toSendStackToFill], TAI_SND_USR, dest_usr, OSU_NMES_8) = nbrMess + 1;
-                toSendStackIndex[toSendStackToFill]++;
-            }
-            else {
-                cumulNotesLocalesEnExces++;
-            }
+        else {
+            cumulNotesLocalesEnExces++;
         }
-    #endif
+    }
+    else { // note_à envoyer
+        uint64_t nbrMess = U64_FROM(toSendUsers[toSendStackToFill], TAI_SND_USR, dest_usr, OSU_NMES_8);
+        if (toSendStackIndex[toSendStackToFill] < (SND_STACK_SIZE - 1) && nbrMess < (SND_MAX_MSG_PER_DST - 1)) {
+            // ajouter la note
+            FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_EMMU_4) = dmdr_usr;
+            FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_EMMP_4) = dmdr_prt;
+            FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DEMC_4) = demande;
+            FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DEMP_4) = parametre;
+            FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DESU_4) = dest_usr;
+            FOR_U32_TO(toSendNotesStack[toSendStackToFill], TAI_SND_NOT, toSendStackIndex[toSendStackToFill], OSN_DESP_4) = dest_prt;
+            // incrementation du nombre de messages pour cet utilisateur
+            FOR_U64_TO(toSendUsers[toSendStackToFill], TAI_SND_USR, dest_usr, OSU_NMES_8) = nbrMess + 1;
+            toSendStackIndex[toSendStackToFill]++;
+        }
+        else {
+            cumulNotesLocalesEnExces++;
+        }
+    }
+}
+static inline __forceinline int8_t surchargeCalculee(uint8_t charge, uint8_t etat) {
+    switch (etat) {
+        case 0: {
+            return 0;
+        }
+        case 1: {
+            return charge * 3 / 4;
+        }
+        case 2: {
+            return charge;
+        }
+        case 3: {
+            return charge * 7 / 8;
+        }
+        case 4: {
+            return charge * 5 / 8;
+        }
+        case 5: {
+            return charge * 3 / 8;
+        }
+        case 6: {
+            return charge * 2 / 8;
+        }
+        case 7: {
+            return charge * 1 / 8;
+        }
+        default: {
+            return 0;
+        }
+    }
 }
 static inline __forceinline uint32_t doApplicate_MSG_LEC_1(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         // charge actuelle
@@ -1814,14 +1899,9 @@ static inline __forceinline uint32_t doApplicate_MSG_SEG_1(uint32_t dem_u, uint3
         FOR_S16_TO(crvDatas, TAI_CRVPS, dst_p, OCP_CHARG0_2) = (int16_t)chargeD32;
         // extraction de l'activité
         uint8_t activ = U8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1);
-    #if USE_NOTES
         // étape suivante
         ajouter_note(uid_mine, dst_p, MSG_SEG_1A, (uint32_t)activ, dem_u, dem_p);
         return 0;
-    #else
-        // réponse de l'activité
-        return (uint32_t)activ;
-    #endif
 }
 static inline __forceinline uint32_t doApplicate_MSG_SEG_1A(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         // affectation de l'activité renvoyée
@@ -1829,31 +1909,9 @@ static inline __forceinline uint32_t doApplicate_MSG_SEG_1A(uint32_t dem_u, uint
         // sortie
         return 0;
 }
-static inline __forceinline uint32_t doApplicate_MSG_EXT_1(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
-        // activité de l'antecedent
-        uint8_t activAntec8 = U8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1); // ------------------------- ANT
-        // si l'antecedent est actif : déclenchement de tout
-        // la refractarité garantit qu'on n'est pas déjà dans une attente de retroaction
-        if (activAntec8 != 0) {
-            // réponse de l'activité
-    #if USE_NOTES
-            ajouter_note(uid_mine, dst_p, MSG_EXT_1A, (uint32_t)activAntec8, dem_u, dem_p);
-            return 0;
-    #else
-            return (uint32_t)activAntec8;
-    #endif
-        }
-        // si l'antecedent n'est pas actif : on se contente de faire évoluer le compteur
-        // et on vérifier le retour de retro-action (impossible si on vient de déclencher)
-        else {
-            // réponse de l'activité
-    #if USE_NOTES
-            ajouter_note(uid_mine, dst_p, MSG_EXT_1B, (uint32_t)activAntec8, dem_u, dem_p);
-            return 0;
-    #else
-            return (uint32_t)activAntec8;
-    #endif
-        }
+static inline __forceinline uint32_t doApplicate_MSG_ACT_1(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
+    // auto activation
+    FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1) = 1;
 }
 static inline __forceinline uint32_t doApplicate_MSG_EXT_1A(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         // s'auto-activer
@@ -1869,12 +1927,8 @@ static inline __forceinline uint32_t doApplicate_MSG_EXT_1A(uint32_t dem_u, uint
                 // surcharge de la destination
                 int8_t surcharge8 = S8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_BSYNV_1);
                 // demande de surcharge simple
-    #if USE_NOTES
-                ajouter_note(uid_mine, dst_p, MSG_EXT_1A1, (int32_t)surcharge8, dem_u, dem_p);
+                ajouter_note(uid_mine, dst_p, MSG_EXT_1B, (int32_t)surcharge8, dem_u, dem_p);
                 return 0;
-    #else
-                return (uint32_t)surcharge8;
-    #endif
             }
             else {
                 // générer une pousse ?
@@ -1887,7 +1941,7 @@ static inline __forceinline uint32_t doApplicate_MSG_EXT_1A(uint32_t dem_u, uint
         // sortie
         return 0;
 }
-static inline __forceinline uint32_t doApplicate_MSG_EXT_1A1(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
+static inline __forceinline uint32_t doApplicate_MSG_EXT_1B(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         // charge actuelle
         int16_t chargeD16 = S16_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_CHARG0_2);
         // surcharge
@@ -1899,53 +1953,20 @@ static inline __forceinline uint32_t doApplicate_MSG_EXT_1A1(uint32_t dem_u, uin
         // sortie
         return 0;
 }
-static inline __forceinline uint32_t doApplicate_MSG_EXT_1B(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
-        // s'auto-desactiver
-        FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1) = 0;
-        // évolution du compteur d'activite s'il est actif
-        uint8_t comptAct8 = U8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_CACTT_1);
-        if (comptAct8 != 0) {
-            comptAct8++;
-            // enregistrement du compteur d'activité incrémenté
-            FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_E_CACTT_1) = comptAct8;
-            // rétroaction
-            // destination locale
-            uint32_t destinU = U32_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_DST_U_4);
-            if (destinU == 0) {
-                // présence d'une destination
-                uint32_t destinN = U32_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_DST_N_4);
-                if (destinN != 0) {
-                    // demande d'activité de la destination
-    #if USE_NOTES
-                    ajouter_note(uid_mine, dst_p, MSG_EXT_1B1, NOT_USED, dem_u, dem_p);
-                    return 0;
-    #else
-                    return NO_NOTES_MSG_TRUE;
-    #endif
-                }
-            }
-        }
-        // sortie
-        return NO_NOTES_MSG_FALSE;
-}
-static inline __forceinline uint32_t doApplicate_MSG_EXT_1B1(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
+static inline __forceinline uint32_t doApplicate_MSG_EXT_2A(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         // activité de la destination
         uint8_t actDest8 = U8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1); // --------------------- DST
         if (actDest8 != 0) {
             // auto-modification par rétro-action
             uint8_t nivActivDest = U8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_NIVACTMP_1); // ----------- DST
             // demande d'activité de la destination
-    #if USE_NOTES
-            ajouter_note(uid_mine, dst_p, MSG_EXT_1B1A, (uint32_t)nivActivDest, dem_u, dem_p);
+            ajouter_note(uid_mine, dst_p, MSG_EXT_2B, (uint32_t)nivActivDest, dem_u, dem_p);
             return 0;
-    #else
-            return (uint32_t)nivActivDest;
-    #endif
         }
         // sortie
         return NOT_ACTIVE;
 }
-static inline __forceinline uint32_t doApplicate_MSG_EXT_1B1A(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
+static inline __forceinline uint32_t doApplicate_MSG_EXT_2B(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         uint8_t comptAct8 = U8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_CACTT_1);
         // modification de la valeur du bloc de boutons
         int8_t valblocb8;
@@ -1972,7 +1993,7 @@ static inline __forceinline uint32_t doApplicate(uint32_t dem_u, uint32_t dem_p,
     switch (dmand) {
         // ----------------------------------------------------------
         // Chaine de contrôle
-        case SYS_CLNT_1: { // demande deconnexion au reseau neuronal
+        case SYS_CLNT_1: { // demande de connexion au reseau neuronal
             if (!net_Server) {
                 // pas serveur maitre
                 // renvoyer l'adresse du serveur maitre
@@ -2038,13 +2059,13 @@ static inline __forceinline uint32_t doApplicate(uint32_t dem_u, uint32_t dem_p,
         // Chaine Segment
         case MSG_SEG_1: return doApplicate_MSG_SEG_1(dem_u, dem_p, dmand, param, dst_p);
         case MSG_SEG_1A: return doApplicate_MSG_SEG_1A(dem_u, dem_p, dmand, param, dst_p);
+        // Chaine Neurone
+        case MSG_ACT_1: return doApplicate_MSG_ACT_1(dem_u, dem_p, dmand, param, dst_p);
         // Chaine Extension
-        case MSG_EXT_1: return doApplicate_MSG_EXT_1(dem_u, dem_p, dmand, param, dst_p);
         case MSG_EXT_1A: return doApplicate_MSG_EXT_1A(dem_u, dem_p, dmand, param, dst_p);
-        case MSG_EXT_1A1: return doApplicate_MSG_EXT_1A1(dem_u, dem_p, dmand, param, dst_p);
         case MSG_EXT_1B: return doApplicate_MSG_EXT_1B(dem_u, dem_p, dmand, param, dst_p);
-        case MSG_EXT_1B1: return doApplicate_MSG_EXT_1B1(dem_u, dem_p, dmand, param, dst_p);
-        case MSG_EXT_1B1A: return doApplicate_MSG_EXT_1B1A(dem_u, dem_p, dmand, param, dst_p);
+        case MSG_EXT_2A: return doApplicate_MSG_EXT_2A(dem_u, dem_p, dmand, param, dst_p);
+        case MSG_EXT_2B: return doApplicate_MSG_EXT_2B(dem_u, dem_p, dmand, param, dst_p);
     }
 }
 int read_input_file() {
@@ -2339,11 +2360,11 @@ void ecrire_messages_console() {
                 positionY++;
                 ecrire_ligne_4(hConsole, ligne_vide, -1, positionX, positionY);
             positionY++;
-            ecrire_ligne_4(hConsole, texte_nombre_de_cibles_validees, ciblesValidees, positionX, positionY);
-            positionY++;
             ecrire_ligne_4(hConsole, texte_nombre_de_cibles_externes, ciblesExternes, positionX, positionY);
             positionY++;
             ecrire_ligne_4(hConsole, texte_nombre_de_cibles_nulles, erreurCibleNulle, positionX, positionY);
+            positionY++;
+            ecrire_ligne_4(hConsole, texte_nombre_de_cibles_validees, ciblesValidees, positionX, positionY);
             positionY++;
             ecrire_ligne_4(hConsole, texte_nombre_de_cibles_incoherentes, erreurCibleIncoherente, positionX, positionY);
                 positionY++;
@@ -2479,265 +2500,277 @@ void ecrire_messages_console() {
             // selon type
             uint8_t typestev = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_TYPESTEV_1);
             switch (typestev) {
-            case TYPE_SEGMENT_GERME:
-            case TYPE_SEGMENT_PARTIEL:
-            case TYPE_SEGMENT_COMPLET:
-                // type
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_typeS_text, typestev, positionX, positionY);
-                // temporisation d'evolution de segment
-                positionY++;
-                uint8_t tempoEvo_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_TEVOCP_1);
-                ecrire_ligne_4(hConsole, portions_devo_text, tempoEvo_1U_seg, positionX, positionY);
-                // potentiel synaptique restant
-                positionY++;
-                uint16_t tempoEvo_2U_seg = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_PSYNA_2);
-                ecrire_ligne_4(hConsole, portions_psyn_text, tempoEvo_2U_seg, positionX, positionY);
-                // Niveau activite temporel
-                positionY++;
-                uint8_t niveauActTemp_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_NIVACTMP_1);
-                ecrire_ligne_4(hConsole, portions_ntac_text, niveauActTemp_1U_seg, positionX, positionY);
-                // retro activite
-                positionY++;
-                uint8_t activite_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_ACTIVITE_1);
-                ecrire_ligne_4(hConsole, portions_actv_text, activite_1U_seg, positionX, positionY);
-                // nombre de charges internes utilisées
-                positionY++;
-                uint8_t nombreCharg_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_NBRCH_1);
-                ecrire_ligne_4(hConsole, portions_ind1_text, nombreCharg_1U_seg, positionX, positionY);
-                // charge 0
-                positionY++;
-                int16_t charge0_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_CHARG0_2);
-                ecrire_ligne_4(hConsole, portions_chrg_text, charge0_2S_seg, positionX, positionY);
-                // charge 1
-                positionY++;
-                int16_t charge1_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_CHARG1_2);
-                ecrire_ligne_4(hConsole, portions_chrg_text, charge1_2S_seg, positionX, positionY);
-                // charge 2
-                positionY++;
-                int16_t charge2_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_CHARG2_2);
-                ecrire_ligne_4(hConsole, portions_chrg_text, charge2_2S_seg, positionX, positionY);
-                // charge 3
-                positionY++;
-                int16_t charge3_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_CHARG3_2);
-                ecrire_ligne_4(hConsole, portions_chrg_text, charge3_2S_seg, positionX, positionY);
-                // numero de segment/neurone suivant / num portion
-                positionY++;
-                uint32_t destinationN_4U_seg = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_SVT_N_4);
-                ecrire_ligne_4(hConsole, portions_dstn_text, destinationN_4U_seg, positionX, positionY);
-                // numero de segment/neurone suivant / utilisateur
-                positionY++;
-                uint32_t destinationU_4U_seg = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_SVT_U_4);
-                ecrire_ligne_4(hConsole, portions_dstu_text, destinationU_4U_seg, positionX, positionY);
-                // potentiel de segments restants
-                positionY++;
-                uint8_t potSegRest_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_PRSEG_1);
-                ecrire_ligne_4(hConsole, portions_ind1_text, potSegRest_1U_seg, positionX, positionY);
-                // N/U 7o
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_nnux_text, 7, positionX, positionY);
-                break;
-            case TYPE_NEURONE_GERME:
-            case TYPE_NEURONE_PARTIEL:
-            case TYPE_NEURONE_COMPLET:
-                // type
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_typeN_text, typestev, positionX, positionY);
-                // N/U 3
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_nnux_text, 3, positionX, positionY);
-                // Niveau activite temporel
-                positionY++;
-                uint8_t niveauActTemp_1U_neu = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_NIVACTMP_1);
-                ecrire_ligne_4(hConsole, portions_ntac_text, niveauActTemp_1U_neu, positionX, positionY);
-                // activité
-                positionY++;
-                uint8_t activite_1U_neu = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_ACTIVITE_1);
-                ecrire_ligne_4(hConsole, portions_actv_text, activite_1U_neu, positionX, positionY);
-                // compteur refractaire
-                positionY++;
-                uint8_t comptRef_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_CREFR_1);
-                ecrire_ligne_4(hConsole, portions_cref_text, comptRef_1U, positionX, positionY);
-                // base decompte refractaire
-                positionY++;
-                uint8_t baseRefr_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_BREFR_1);
-                ecrire_ligne_4(hConsole, portions_bref_text, baseRefr_1U, positionX, positionY);
-                // charge
-                positionY++;
-                int16_t charge_2S_neu = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_CHARG0_2);
-                ecrire_ligne_4(hConsole, portions_chrg_text, charge_2S_neu, positionX, positionY);
-                // seuil
-                positionY++;
-                uint8_t puisSeuil_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_SEUIL_1);
-                ecrire_ligne_4(hConsole, portions_chrs_text, puisSeuil_1U, positionX, positionY);
-                // N/U 1
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_nnux_text, 1, positionX, positionY);
-                // puissance potentiel rayonnant
-                positionY++;
-                uint8_t potRayo_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PRAYO_1);
-                ecrire_ligne_4(hConsole, portions_pray_text, potRayo_1U, positionX, positionY);
-                // puissance potentiel planaire
-                positionY++;
-                uint8_t potPlan_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PPLAN_1);
-                ecrire_ligne_4(hConsole, portions_ppla_text, potPlan_1U, positionX, positionY);
-                // puissance potentiel apical
-                positionY++;
-                uint8_t potApic_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PAPIC_1);
-                ecrire_ligne_4(hConsole, portions_papi_text, potApic_1U, positionX, positionY);
-                // puissance potentiel panier
-                positionY++;
-                uint8_t potPani_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PPANI_1);
-                ecrire_ligne_4(hConsole, portions_ppan_text, potPani_1U, positionX, positionY);
-                // N/U 6
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_nnux_text, 6, positionX, positionY);
-                // puissance potentiel axonal
-                positionY++;
-                uint8_t potAxon_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PAXON_1);
-                ecrire_ligne_4(hConsole, portions_paxo_text, potAxon_U1, positionX, positionY);
-                // orientation des développements
-                positionY++;
-                uint8_t orient_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_ORIENT_1);
-                ecrire_ligne_4(hConsole, portions_ornt_text, orient_1U, positionX, positionY);
-                // N/U 8
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_nnux_text, 8, positionX, positionY);
-                break;
-            case TYPE_EXTENSION_GERME:
-            case TYPE_EXTENSION_PARTIEL:
-            case TYPE_EXTENSION_COMPLET:
-                // type
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_typeE_text, typestev, positionX, positionY);
-                // decompte evolution
-                positionY++;
-                uint8_t decptEvo_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_TEVOE_1);
-                ecrire_ligne_4(hConsole, portions_devo_text, decptEvo_1U, positionX, positionY);
-                // N/U 2
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_nnux_text, 2, positionX, positionY);
-                // compteur activite temporelle
-                positionY++;
-                uint8_t comptTAct_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_CACTT_1);
-                ecrire_ligne_4(hConsole, portions_ctac_text, comptTAct_1U, positionX, positionY);
-                // activite
-                positionY++;
-                uint8_t activite_1U_ext = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_ACTIVITE_1);
-                ecrire_ligne_4(hConsole, portions_actv_text, activite_1U_ext, positionX, positionY);
-                // valeur du bloc de boutons
-                positionY++;
-                int8_t valBB_1S = S8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_BSYNV_1);
-                ecrire_ligne_4(hConsole, portions_blcv_text, valBB_1S, positionX, positionY);
-                // masse du bloc de boutons
-                positionY++;
-                uint8_t masseBB_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_BSYNM_1);
-                ecrire_ligne_4(hConsole, portions_blcp_text, masseBB_1U, positionX, positionY);
-                // destination portion
-                positionY++;
-                uint32_t destinN_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_DST_N_4);
-                ecrire_ligne_4(hConsole, portions_dstn_text, destinN_4U, positionX, positionY);
-                // destination utilisateur
-                positionY++;
-                uint32_t destinU_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_DST_U_4);
-                ecrire_ligne_4(hConsole, portions_dstu_text, destinU_4U, positionX, positionY);
-                // antecedant portion
-                positionY++;
-                uint32_t antecN_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_ANT_N_4);
-                ecrire_ligne_4(hConsole, portions_antn_text, antecN_4U, positionX, positionY);
-                // antecedant utilisateur
-                positionY++;
-                uint32_t antecU_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_ANT_U_4);
-                ecrire_ligne_4(hConsole, portions_antu_text, antecU_4U, positionX, positionY);
-                // potentiel axonal restant
-                positionY++;
-                uint8_t potExtRest_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_PREXT_1);
-                ecrire_ligne_4(hConsole, portions_pext_text, potExtRest_1U, positionX, positionY);
-                // N/U 7
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_nnux_text, 7, positionX, positionY);
-                break;
-            case TYPE_SOURCE:
-                // type
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_typeD_text, typestev, positionX, positionY);
-                // adresse
-                positionY++;
-                uint64_t adresse_U8 = U64_FROM(crvDatas, TAI_CRVPS, numPort, OCP_D_ADDRS_8);
-                ecrire_ligne_4(hConsole, portions_adrs_text, adresse_U8, positionX, positionY);
-                // nombre de segments
-                positionY++;
-                uint16_t nbrSeg_U2 = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_D_NBSEG_2);
-                ecrire_ligne_4(hConsole, portions_nseg_text, nbrSeg_U2, positionX, positionY);
-                // taille des segments
-                positionY++;
-                uint8_t longSeg_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_D_LGSEG_1);
-                ecrire_ligne_4(hConsole, portions_tseg_text, longSeg_U1, positionX, positionY);
-                break;
-            case TYPE_LECTEUR:
-                // type
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_typeL_text, typestev, positionX, positionY);
-                // portion acces memoire
-                positionY++;
-                uint32_t portionAccMem_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_PAM_N_4);
-                ecrire_ligne_4(hConsole, portions_pamm_text, portionAccMem_U4, positionX, positionY);
-                // index de lecture
-                positionY++;
-                uint16_t indexLect_U2 = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_INDEX_2);
-                ecrire_ligne_4(hConsole, portions_idxl_text, indexLect_U2, positionX, positionY);
-                // numero de bit a lire
-                positionY++;
-                uint8_t numBit_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_NMBIT_1);
-                ecrire_ligne_4(hConsole, portions_bitl_text, numBit_U1, positionX, positionY);
-                // bloc de boutons
-                positionY++;
-                int8_t blocVal_S1 = S8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_BSYNV_1);
-                ecrire_ligne_4(hConsole, portions_blcv_text, blocVal_S1, positionX, positionY);
-                // persistance actuelle
-                positionY++;
-                uint8_t persistAct_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_PERSA_1);
-                ecrire_ligne_4(hConsole, portions_prsa_text, persistAct_U1, positionX, positionY);
-                // persistance de base
-                positionY++;
-                uint8_t persistBase_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_PERSB_1);
-                ecrire_ligne_4(hConsole, portions_prsb_text, persistBase_U1, positionX, positionY);
-                // destination numero portion
-                positionY++;
-                uint32_t destinN_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_DST_N_4);
-                ecrire_ligne_4(hConsole, portions_dstn_text, destinN_U4, positionX, positionY);
-                // destination utilisateur
-                positionY++;
-                uint32_t destinU_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_DST_U_4);
-                ecrire_ligne_4(hConsole, portions_dstu_text, destinU_U4, positionX, positionY);
-                break;
-            case TYPE_PULSEUR:
-                // type
-                positionY++;
-                ecrire_ligne_4(hConsole, portions_typeP_text, typestev, positionX, positionY);
-                // charge actuelle
-                positionY++;
-                uint16_t chrono_U2 = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_CHARGI_2);
-                ecrire_ligne_4(hConsole, portions_chro_text, chrono_U2, positionX, positionY);
-                // seuil de charge
-                positionY++;
-                uint8_t pSeuil_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_SEUIL_1);
-                ecrire_ligne_4(hConsole, portions_chrl_text, pSeuil_U1, positionX, positionY);
-                // valeur du bloc de boutons
-                positionY++;
-                int8_t surcharge_S1 = S8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_BSYNV_1);
-                ecrire_ligne_4(hConsole, portions_blcv_text, surcharge_S1, positionX, positionY);
-                // fin
-                break;
-            default: {
-                uint8_t valeur;
-                for (int n = 0; n < 10; n++) {
+                case TYPE_SEGMENT_GERME:
+                case TYPE_SEGMENT_PARTIEL:
+                case TYPE_SEGMENT_COMPLET:
+                    // type
                     positionY++;
-                    valeur = U8_FROM(crvDatas, TAI_CRVPS, numPort, n);
-                    ecrire_ligne_4(hConsole, portions_octt_text, valeur, positionX, positionY);
+                    ecrire_ligne_4(hConsole, portions_typeS_text, typestev, positionX, positionY);
+                    // temporisation d'evolution de segment
+                    positionY++;
+                    uint8_t tempoEvo_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_TEVOCP_1);
+                    ecrire_ligne_4(hConsole, portions_devo_text, tempoEvo_1U_seg, positionX, positionY);
+                    // potentiel synaptique restant
+                    positionY++;
+                    uint16_t tempoEvo_2U_seg = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_PSYNA_2);
+                    ecrire_ligne_4(hConsole, portions_psyn_text, tempoEvo_2U_seg, positionX, positionY);
+                    // Niveau activite temporel
+                    positionY++;
+                    uint8_t niveauActTemp_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_NIVACTMP_1);
+                    ecrire_ligne_4(hConsole, portions_ntac_text, niveauActTemp_1U_seg, positionX, positionY);
+                    // retro activite
+                    positionY++;
+                    uint8_t activite_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_ACTIVITE_1);
+                    ecrire_ligne_4(hConsole, portions_actv_text, activite_1U_seg, positionX, positionY);
+                    // nombre de charges internes utilisées
+                    positionY++;
+                    uint8_t nombreCharg_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_NBRCH_1);
+                    ecrire_ligne_4(hConsole, portions_ind1_text, nombreCharg_1U_seg, positionX, positionY);
+                    // charge 0
+                    positionY++;
+                    int16_t charge0_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_CHARG0_2);
+                    ecrire_ligne_4(hConsole, portions_chrg_text, charge0_2S_seg, positionX, positionY);
+                    // charge 1
+                    positionY++;
+                    int16_t charge1_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_CHARG1_2);
+                    ecrire_ligne_4(hConsole, portions_chrg_text, charge1_2S_seg, positionX, positionY);
+                    // charge 2
+                    positionY++;
+                    int16_t charge2_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_CHARG2_2);
+                    ecrire_ligne_4(hConsole, portions_chrg_text, charge2_2S_seg, positionX, positionY);
+                    // charge 3
+                    positionY++;
+                    int16_t charge3_2S_seg = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_CHARG3_2);
+                    ecrire_ligne_4(hConsole, portions_chrg_text, charge3_2S_seg, positionX, positionY);
+                    // numero de segment/neurone suivant / num portion
+                    positionY++;
+                    uint32_t destinationN_4U_seg = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_SVT_N_4);
+                    ecrire_ligne_4(hConsole, portions_dstn_text, destinationN_4U_seg, positionX, positionY);
+                    // numero de segment/neurone suivant / utilisateur
+                    positionY++;
+                    uint32_t destinationU_4U_seg = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_SVT_U_4);
+                    ecrire_ligne_4(hConsole, portions_dstu_text, destinationU_4U_seg, positionX, positionY);
+                    // potentiel de segments restants
+                    positionY++;
+                    uint8_t potSegRest_1U_seg = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_S_PRSEG_1);
+                    ecrire_ligne_4(hConsole, portions_ind1_text, potSegRest_1U_seg, positionX, positionY);
+                    // N/U 7o
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_nnux_text, 7, positionX, positionY);
+                    break;
+                case TYPE_NEURONE_GERME:
+                case TYPE_NEURONE_PARTIEL:
+                case TYPE_NEURONE_COMPLET:
+                    // type
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_typeN_text, typestev, positionX, positionY);
+                    // N/U 3
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_nnux_text, 3, positionX, positionY);
+                    // Niveau activite temporel
+                    positionY++;
+                    uint8_t niveauActTemp_1U_neu = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_NIVACTMP_1);
+                    ecrire_ligne_4(hConsole, portions_ntac_text, niveauActTemp_1U_neu, positionX, positionY);
+                    // activité
+                    positionY++;
+                    uint8_t activite_1U_neu = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_ACTIVITE_1);
+                    ecrire_ligne_4(hConsole, portions_actv_text, activite_1U_neu, positionX, positionY);
+                    // compteur refractaire
+                    positionY++;
+                    uint8_t comptRef_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_CREFR_1);
+                    ecrire_ligne_4(hConsole, portions_cref_text, comptRef_1U, positionX, positionY);
+                    // base decompte refractaire
+                    positionY++;
+                    uint8_t baseRefr_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_BREFR_1);
+                    ecrire_ligne_4(hConsole, portions_bref_text, baseRefr_1U, positionX, positionY);
+                    // charge
+                    positionY++;
+                    int16_t charge_2S_neu = S16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_CHARG0_2);
+                    ecrire_ligne_4(hConsole, portions_chrg_text, charge_2S_neu, positionX, positionY);
+                    // seuil
+                    positionY++;
+                    uint8_t puisSeuil_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_SEUIL_1);
+                    ecrire_ligne_4(hConsole, portions_chrs_text, puisSeuil_1U, positionX, positionY);
+                    // N/U 1
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_nnux_text, 1, positionX, positionY);
+                    // puissance potentiel rayonnant
+                    positionY++;
+                    uint8_t potRayo_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PRAYO_1);
+                    ecrire_ligne_4(hConsole, portions_pray_text, potRayo_1U, positionX, positionY);
+                    // puissance potentiel planaire
+                    positionY++;
+                    uint8_t potPlan_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PPLAN_1);
+                    ecrire_ligne_4(hConsole, portions_ppla_text, potPlan_1U, positionX, positionY);
+                    // puissance potentiel apical
+                    positionY++;
+                    uint8_t potApic_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PAPIC_1);
+                    ecrire_ligne_4(hConsole, portions_papi_text, potApic_1U, positionX, positionY);
+                    // puissance potentiel panier
+                    positionY++;
+                    uint8_t potPani_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PPANI_1);
+                    ecrire_ligne_4(hConsole, portions_ppan_text, potPani_1U, positionX, positionY);
+                    // N/U 6
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_nnux_text, 6, positionX, positionY);
+                    // puissance potentiel axonal
+                    positionY++;
+                    uint8_t potAxon_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_PAXON_1);
+                    ecrire_ligne_4(hConsole, portions_paxo_text, potAxon_U1, positionX, positionY);
+                    // orientation des développements
+                    positionY++;
+                    uint8_t orient_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_N_ORIENT_1);
+                    ecrire_ligne_4(hConsole, portions_ornt_text, orient_1U, positionX, positionY);
+                    // N/U 8
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_nnux_text, 8, positionX, positionY);
+                    break;
+                case TYPE_EXTENSION_GERME:
+                case TYPE_EXTENSION_PARTIEL:
+                case TYPE_EXTENSION_COMPLET:
+                    // type
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_typeE_text, typestev, positionX, positionY);
+                    // decompte evolution
+                    positionY++;
+                    uint8_t decptEvo_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_TEVOE_1);
+                    ecrire_ligne_4(hConsole, portions_devo_text, decptEvo_1U, positionX, positionY);
+                    // N/U 2
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_nnux_text, 2, positionX, positionY);
+                    // compteur activite temporelle
+                    positionY++;
+                    uint8_t comptTAct_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_CACTT_1);
+                    ecrire_ligne_4(hConsole, portions_ctac_text, comptTAct_1U, positionX, positionY);
+                    // activite
+                    positionY++;
+                    uint8_t activite_1U_ext = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_ACTIVITE_1);
+                    ecrire_ligne_4(hConsole, portions_actv_text, activite_1U_ext, positionX, positionY);
+                    // valeur du bloc de boutons
+                    positionY++;
+                    int8_t valBB_1S = S8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_BSYNV_1);
+                    ecrire_ligne_4(hConsole, portions_blcv_text, valBB_1S, positionX, positionY);
+                    // masse du bloc de boutons
+                    positionY++;
+                    uint8_t masseBB_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_BSYNM_1);
+                    ecrire_ligne_4(hConsole, portions_blcp_text, masseBB_1U, positionX, positionY);
+                    // destination portion
+                    positionY++;
+                    uint32_t destinN_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_DST_N_4);
+                    ecrire_ligne_4(hConsole, portions_dstn_text, destinN_4U, positionX, positionY);
+                    // destination utilisateur
+                    positionY++;
+                    uint32_t destinU_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_DST_U_4);
+                    ecrire_ligne_4(hConsole, portions_dstu_text, destinU_4U, positionX, positionY);
+                    // antecedant portion
+                    positionY++;
+                    uint32_t antecN_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_ANT_N_4);
+                    ecrire_ligne_4(hConsole, portions_antn_text, antecN_4U, positionX, positionY);
+                    // antecedant utilisateur
+                    positionY++;
+                    uint32_t antecU_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_ANT_U_4);
+                    ecrire_ligne_4(hConsole, portions_antu_text, antecU_4U, positionX, positionY);
+                    // potentiel axonal restant
+                    positionY++;
+                    uint8_t potExtRest_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_PREXT_1);
+                    ecrire_ligne_4(hConsole, portions_pext_text, potExtRest_1U, positionX, positionY);
+                    // N/U 7
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_nnux_text, 7, positionX, positionY);
+                    break;
+                case TYPE_SOURCE:
+                    // type
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_typeD_text, typestev, positionX, positionY);
+                    // adresse
+                    positionY++;
+                    uint64_t adresse_U8 = U64_FROM(crvDatas, TAI_CRVPS, numPort, OCP_D_ADDRS_8);
+                    ecrire_ligne_4(hConsole, portions_adrs_text, adresse_U8, positionX, positionY);
+                    // nombre de segments
+                    positionY++;
+                    uint16_t nbrSeg_U2 = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_D_NBSEG_2);
+                    ecrire_ligne_4(hConsole, portions_nseg_text, nbrSeg_U2, positionX, positionY);
+                    // taille des segments
+                    positionY++;
+                    uint8_t longSeg_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_D_LGSEG_1);
+                    ecrire_ligne_4(hConsole, portions_tseg_text, longSeg_U1, positionX, positionY);
+                    break;
+                case TYPE_LECTEUR:
+                    // type
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_typeL_text, typestev, positionX, positionY);
+                    // portion acces memoire
+                    positionY++;
+                    uint32_t portionAccMem_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_PAM_N_4);
+                    ecrire_ligne_4(hConsole, portions_pamm_text, portionAccMem_U4, positionX, positionY);
+                    // index de lecture
+                    positionY++;
+                    uint16_t indexLect_U2 = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_INDEX_2);
+                    ecrire_ligne_4(hConsole, portions_idxl_text, indexLect_U2, positionX, positionY);
+                    // numero de bit a lire
+                    positionY++;
+                    uint8_t numBit_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_NMBIT_1);
+                    ecrire_ligne_4(hConsole, portions_bitl_text, numBit_U1, positionX, positionY);
+                    // bloc de boutons
+                    positionY++;
+                    int8_t blocVal_S1 = S8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_BSYNV_1);
+                    ecrire_ligne_4(hConsole, portions_blcv_text, blocVal_S1, positionX, positionY);
+                    // persistance actuelle
+                    positionY++;
+                    uint8_t persistAct_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_PERSA_1);
+                    ecrire_ligne_4(hConsole, portions_prsa_text, persistAct_U1, positionX, positionY);
+                    // persistance de base
+                    positionY++;
+                    uint8_t persistBase_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_PERSB_1);
+                    ecrire_ligne_4(hConsole, portions_prsb_text, persistBase_U1, positionX, positionY);
+                    // destination numero portion
+                    positionY++;
+                    uint32_t destinN_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_DST_N_4);
+                    ecrire_ligne_4(hConsole, portions_dstn_text, destinN_U4, positionX, positionY);
+                    // destination utilisateur
+                    positionY++;
+                    uint32_t destinU_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_L_DST_U_4);
+                    ecrire_ligne_4(hConsole, portions_dstu_text, destinU_U4, positionX, positionY);
+                    break;
+                case TYPE_PULSEUR:
+                    // type
+                    positionY++;
+                    ecrire_ligne_4(hConsole, portions_typeP_text, typestev, positionX, positionY);
+                    // etat
+                    positionY++;
+                    uint8_t etatInt_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_ETATIT_1);
+                    ecrire_ligne_4(hConsole, portions_etat_text, etatInt_U1, positionX, positionY);
+                    // charge actuelle
+                    positionY++;
+                    uint16_t chrono_U2 = U16_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_CHARGI_2);
+                    ecrire_ligne_4(hConsole, portions_chro_text, chrono_U2, positionX, positionY);
+                    // seuil de charge
+                    positionY++;
+                    uint8_t pSeuil_U1 = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_SEUIL_1);
+                    ecrire_ligne_4(hConsole, portions_chrl_text, pSeuil_U1, positionX, positionY);
+                    // valeur du bloc de boutons
+                    positionY++;
+                    int8_t surcharge_S1 = S8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_BSYNV_1);
+                    ecrire_ligne_4(hConsole, portions_blcv_text, surcharge_S1, positionX, positionY);
+                    // destination numero portion
+                    positionY++;
+                    uint32_t P_destinN_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_DST_N_4);
+                    ecrire_ligne_4(hConsole, portions_dstn_text, P_destinN_U4, positionX, positionY);
+                    // destination utilisateur
+                    positionY++;
+                    uint32_t P_destinU_U4 = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_P_DST_U_4);
+                    ecrire_ligne_4(hConsole, portions_dstu_text, P_destinU_U4, positionX, positionY);
+                    // fin
+                    break;
+                default: {
+                    uint8_t valeur;
+                    for (int n = 0; n < 10; n++) {
+                        positionY++;
+                        valeur = U8_FROM(crvDatas, TAI_CRVPS, numPort, n);
+                        ecrire_ligne_4(hConsole, portions_octt_text, valeur, positionX, positionY);
+                    }
+                    break;
                 }
-                break;
-            }
             }
             break;
         }
@@ -2891,6 +2924,7 @@ DWORD WINAPI ProcessThread(LPVOID param) {
     uint32_t PT_chrono32;
     uint8_t PT_puissanceDeSeuil8;
     uint32_t PT_seuilChrono32;
+    uint8_t PT_etapePortion8;
     // specifique segment
     uint32_t PT_suivantN;
     uint32_t PT_suivantU;
@@ -2903,13 +2937,17 @@ DWORD WINAPI ProcessThread(LPVOID param) {
     int32_t PT_seuilCharge32;
     uint8_t PT_decompteRefractaire8;
     uint8_t PT_baseRefractaire8;
+    uint32_t PT_autrextN;
+    uint32_t PT_autrextU;
     // specifique extension
+    uint8_t PT_activite8;
     uint32_t PT_antecedantU;
     uint32_t PT_antecedantN;
     uint32_t PT_destinationU;
     uint32_t PT_destinationN;
     uint8_t PT_activiteAntecedant8;
     uint8_t PT_compteurDActivite8;
+    uint8_t PT_compteurAct8;
     uint32_t PT_activiteDestination32;
     uint8_t PT_niveauDActiviteDestination8;
     // boucle principale
@@ -2932,7 +2970,8 @@ DWORD WINAPI ProcessThread(LPVOID param) {
         for (uint32_t portion = 0; portion < DIMENSION_Z * DIMENSION_Y * DIMENSION_X; portion++) {
             PT_typestev8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_TYPESTEV_1);
             switch (PT_typestev8) {
-                case TYPE_LECTEUR: { // ==============================================
+                case TYPE_LECTEUR: {
+                    // ==============================================
                     // utilisateur source
                     PT_sourceU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_PAM_U_4);
                     if (PT_sourceU != 0) {
@@ -2961,13 +3000,7 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                                     // surcharge
                                     PT_surcharge8 = S8_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_BSYNV_1);
                                     PT_cibleU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_L_DST_U_4);
-    #if USE_NOTES
                                     ajouter_note(uid_mine, portion, MSG_LEC_1, (int32_t)PT_surcharge8, PT_cibleU, PT_cibleN);
-    #else
-                                    if (PT_cibleU == 0) {
-                                        doApplicate_MSG_LEC_1(LOCAL_USER, portion, MSG_LEC_1, (int32_t)PT_surcharge8, PT_cibleN);
-                                    }
-    #endif
                                 }
                             }
                             // lire la persistance actuelle
@@ -2989,7 +3022,10 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                     }
                     break;
                 }
-                case TYPE_PULSEUR: { // ==============================================
+                case TYPE_PULSEUR: {
+                    // ==============================================
+                    // état
+                    PT_etapePortion8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_ETATIT_1);
                     // chrono = charge actuelle
                     PT_chrono16 = U16_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_CHARGI_2);
                     // surcharge
@@ -3000,37 +3036,108 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                     PT_puissanceDeSeuil8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_SEUIL_1);
                     // seuil de 1->1 à 16->65535
                     PT_seuilChrono32 = (1 << PT_puissanceDeSeuil8) - 1;
-                    // test
+                    // si pas de déclenchement
                     if (PT_chrono32 < PT_seuilChrono32) {
-                        // simple enregistrement de la nouvelle charge
+                        // simple enregistrement du nouveau chrono
                         FOR_U16_TO(crvDatas, TAI_CRVPS, portion, OCP_P_CHARGI_2) = (uint16_t)PT_chrono32;
-                    }
-                    else {
-                        // reinitialisation charge + enregistrement
-                        FOR_U16_TO(crvDatas, TAI_CRVPS, portion, OCP_P_CHARGI_2) = CHRONO_INITIAL;
-                        // surcharge signee destination
-                        PT_surcharge8 = S8_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_BSYNV_1);
-                        // portion destinataire
-                        PT_cibleN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_N_4);
-                        if (PT_cibleN != 0) {
-                            // user destinataire
-                            PT_cibleU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_U_4);
-                            // surcharge destination
-    #if USE_NOTES
-                            ajouter_note(uid_mine, portion, MSG_PUL_1, (int32_t)PT_surcharge8, PT_cibleU, PT_cibleN);
-    #else
-                            if (PT_cibleU == 0) {
-                                doApplicate_MSG_PUL_1(LOCAL_USER, portion, MSG_PUL_1, (int32_t)PT_surcharge8, PT_cibleN);
-                            }
-    #endif
+                        // évolution état
+                        if (PT_etapePortion8 != 0) { // déclenché ou en activité
+                            PT_etapePortion8++;
                         }
+                    }
+                    // si déclenchement
+                    else {
+                        // reinitialisation chrono + enregistrement
+                        FOR_U16_TO(crvDatas, TAI_CRVPS, portion, OCP_P_CHARGI_2) = CHRONO_INITIAL;
+                        // si déjà déclenché
+                        if (PT_etapePortion8 = 1) {
+                            PT_etapePortion8 = 2;
+                        }
+                        // si non déclenché ou en activité
+                        else {
+                            PT_etapePortion8 = 1;
+                        }
+                    }
+                    // enregistrement etape
+                    FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_P_ETATIT_1) = PT_etapePortion8;
+                    // portion destinataire
+                    PT_cibleN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_N_4);
+                    if (PT_cibleN != 0) {
+                        // user destinataire
+                        PT_cibleU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_DST_U_4);
+                        // surcharge signee de base
+                        PT_surcharge8 = S8_FROM(crvDatas, TAI_CRVPS, portion, OCP_P_BSYNV_1);
+                        // fonction
+                        PT_surcharge8 = surchargeCalculee(PT_surcharge8, PT_etapePortion8);
+                        // surcharge destination
+                        // if (PT_surcharge8 != 0) {
+                            ajouter_note(uid_mine, portion, MSG_PUL_1, (int32_t)PT_surcharge8, PT_cibleU, PT_cibleN);
+                        // }
                     }
                     // sortie
                     break;
                 }
+                case TYPE_EXTENSION_GERME:
+                case TYPE_EXTENSION_PARTIEL:
+                case TYPE_EXTENSION_COMPLET: {
+                    // ==============================================
+                    // activité de soi-même injectée par l'antécédent
+                    PT_activite8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1);
+                    // si on est actif : déclenchement de tout
+                    // la refractarité garantit qu'on n'est pas déjà dans une attente de retroaction
+                    if (PT_activite8 != 0) {
+                        // présence d'une destination
+                        PT_destinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4);
+                        if (PT_destinationN != 0) {
+                            // destinataire
+                            PT_destinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_U_4);
+                            // activer le compteur
+                            FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_E_CACTT_1) = 1;
+                            // surcharge de la destination
+                            PT_surcharge8 = S8_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_BSYNV_1);
+                            // demande de surcharge simple
+                            ajouter_note(uid_mine, portion, MSG_EXT_1B, (int32_t)PT_surcharge8, PT_destinationU, PT_destinationN);
+                            break;
+                        }
+                        else {
+                            // générer une pousse ?
+                            break;
+                        }
+                        break;
+                    }
+                    // si on n'est pas actif : on se contente de faire évoluer le compteur
+                    // et on vérifier le retour de retro-action (impossible si on vient de déclencher)
+                    else {
+                        // s'auto-desactiver
+                        FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1) = 0;
+                        // évolution du compteur d'activite s'il est actif
+                        PT_compteurAct8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_CACTT_1);
+                        if (PT_compteurAct8 != 0) {
+                            PT_compteurAct8++;
+                            // enregistrement du compteur d'activité incrémenté
+                            FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_E_CACTT_1) = PT_compteurAct8;
+                            // rétroaction
+                            // destination locale
+                            PT_destinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_U_4);
+                            if (PT_destinationU == 0) {
+                                // présence d'une destination
+                                PT_destinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4);
+                                if (PT_destinationN != 0) {
+                                    // demande d'activité de la destination
+                                    ajouter_note(uid_mine, portion, MSG_EXT_2A, NOT_USED, PT_destinationU, PT_destinationN);
+                                    break;
+                                }
+                            }
+                        }
+                        // sortie
+                        break;
+                    }
+                    break;
+                }
                 case TYPE_SEGMENT_GERME:
                 case TYPE_SEGMENT_PARTIEL:
-                case TYPE_SEGMENT_COMPLET: { // ==============================================
+                case TYPE_SEGMENT_COMPLET: {
+                    // ==============================================
                     // mise a 0 de l'activite
                     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1) = 0;
                     // extraction de la charge 0 + mise a 0
@@ -3060,14 +3167,7 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                     PT_suivantN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_N_4);
                     if (PT_suivantN != 0) {
                         PT_suivantU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_S_SVT_U_4);
-    #if USE_NOTES
                         ajouter_note(uid_mine, portion, MSG_SEG_1, (int32_t)PT_chargeAUtiliser16, PT_suivantU, PT_suivantN);
-    #else
-                        if (PT_suivantU == 0) {
-                            uint8_t actSuiv8 = doApplicate_MSG_SEG_1(LOCAL_USER, portion, MSG_SEG_1, (int32_t)PT_chargeAUtiliser16, PT_suivantN);
-                            FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1) = actSuiv8;
-                        }
-    #endif
                     }
                     else {
                         // destination invalide donc passer en mode germe ?
@@ -3076,7 +3176,8 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                 }
                 case TYPE_NEURONE_GERME:
                 case TYPE_NEURONE_PARTIEL:
-                case TYPE_NEURONE_COMPLET: { // ==============================================
+                case TYPE_NEURONE_COMPLET: {
+                    // ==============================================
                     // auto-désactivation
                     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1) = 0;
                     // décompte réfractaire
@@ -3093,6 +3194,15 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                         if (PT_chargeD16 >= PT_seuilCharge32) {
                             // auto-activation
                             FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1) = 1;
+                            // message d'activation du suivant
+                            PT_autrextN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_N_4);
+                            if (PT_autrextN != 0) {
+                                PT_autrextU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_U_4);
+                                ajouter_note(uid_mine, portion, MSG_ACT_1, 0, PT_autrextU, PT_autrextN);
+                            }
+                            else {
+                                // autre extension invalide donc passer en mode germe ?
+                            }
                             // base réfractaire pour réinitialisation
                             PT_baseRefractaire8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_N_BREFR_1);
                             // lancement compteur refractaire
@@ -3115,74 +3225,6 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                             // réinitialisation de la charge
                             FOR_U16_TO(crvDatas, TAI_CRVPS, portion, OCP_CHARG0_2) = 0;
                         }
-                    }
-                    break;
-                }
-                case TYPE_EXTENSION_GERME:
-                case TYPE_EXTENSION_PARTIEL:
-                case TYPE_EXTENSION_COMPLET: { // ==============================================
-                    PT_antecedantN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_ANT_N_4);
-                    if (PT_antecedantN == 0) {
-                        // extension orpheline
-                        // auto-destruction ?
-                    }
-                    else {
-    #if USE_NOTES
-                        PT_antecedantU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_ANT_U_4);
-                        ajouter_note(uid_mine, portion, MSG_EXT_1, NOT_USED, PT_antecedantU, PT_antecedantN);
-    #else
-                        PT_antecedantU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_ANT_U_4);
-                        // antécédent local
-                        if (PT_antecedantU == 0) {
-                            PT_activiteAntecedant8 = doApplicate_MSG_EXT_1(LOCAL_USER, portion, MSG_EXT_1, NOT_USED, PT_antecedantN);
-                            // si l'antecedent est actif : déclenchement de tout
-                            // la refractarité garantit qu'on n'est pas déjà dans une attente de retroaction
-                            if (PT_activiteAntecedant8 != 0) {
-                                // le traitement de l'antécédent est déjà fait dans dA:MSG_EXT_1
-                                // destination locale
-                                PT_destinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_U_4);
-                                if (PT_destinationU == 0) {
-                                    // présence d'une destination
-                                    PT_destinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4);
-                                    if (PT_destinationN != 0) {
-                                        // calcul de la surcharge à appliquer
-                                        PT_surcharge8 = doApplicate_MSG_EXT_1A(LOCAL_USER, PT_antecedantN, MSG_EXT_1A, NOT_USED, portion);
-                                        // le traitement de la portion est déjà fait dans dA:MSG_EXT_1A
-                                        doApplicate_MSG_EXT_1A1(LOCAL_USER, portion, MSG_EXT_1A1, PT_surcharge8, PT_destinationN);
-                                    }
-                                    else {
-                                        // le traitement de la portion est déjà fait dans dA:MSG_EXT_1A
-                                                // générer une pousse ?
-                                    }
-                                }
-                            }
-                            // si l'antecedent n'est pas actif : on se contente de faire évoluer le compteur
-                            // et on vérifier le retour de retro-action (impossible si on vient de déclencher)
-                            else {
-                                // le traitement de l'antécédent est déjà fait dans dA:MSG_EXT_1
-                                doApplicate_MSG_EXT_1B(LOCAL_USER, PT_antecedantN, MSG_EXT_1B, NOT_USED, portion);
-                                // destination locale
-                                PT_destinationU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_U_4);
-                                if (PT_destinationU == 0) {
-                                    // présence d'une destination
-                                    PT_destinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4);
-                                    if (PT_destinationN != 0) {
-                                        // le traitement de la portion est déjà fait dans dA:MSG_EXT_1B
-                                        // activité de la destination
-                                        PT_activiteDestination32 = doApplicate_MSG_EXT_1B1(LOCAL_USER, portion, MSG_EXT_1B1, NOT_USED, PT_destinationN);
-                                        if (PT_activiteDestination32 != NOT_ACTIVE) {
-                                            // auto-modification par rétro-action
-                                            PT_compteurDActivite8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_CACTT_1);
-                                            PT_niveauDActiviteDestination8 = (uint8_t)PT_activiteDestination32;
-                                            // modification de la valeur du bloc de boutons
-                                // !!!!!!!!!!!!!!!!!!!!!!!!! PROBLEME : on n'utilise jamais PT_compteurDActivite8
-                                            doApplicate_MSG_EXT_1B1A(LOCAL_USER, PT_destinationN, MSG_EXT_1B1A, PT_niveauDActiviteDestination8, portion);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-    #endif
                     }
                     break;
                 }
