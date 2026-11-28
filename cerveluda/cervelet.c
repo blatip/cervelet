@@ -229,7 +229,7 @@
     #define OCP_P_ETATIT_1 1
     #define OCP_P_CHARGI_2 8
     #define OCP_P_SEUIL_1 10
-    #define OCP_P_BSYNV_1 11
+    #define OCP_P_BSYNV_1 11 // pulseur : valeur du bloc de boutons, toujours positive (0 a 127), un pulseur n'est jamais inhibiteur
     #define OCP_P_DST_N_4 16
     #define OCP_P_DST_U_4 20
 // ----- offsets segments dendritiques
@@ -273,8 +273,8 @@
     #define OCP_E_BSYNM_1 7
     #define OCP_E_DST_N_4 8
     #define OCP_E_DST_U_4 12
-                #define OCP_E_ANT_N_4 16 // à supprimer
-                #define OCP_E_ANT_U_4 20 // à supprimer
+                // #define OCP_E_ANT_N_4 16 // à supprimer : autre fonctionnement envisage, sans objet (meme offset que SUI)
+                // #define OCP_E_ANT_U_4 20 // à supprimer : autre fonctionnement envisage, sans objet (meme offset que SUI)
                 #define OCP_E_SUI_N_4 16
                 #define OCP_E_SUI_U_4 20
     #define OCP_E_PREXT_1 24
@@ -447,10 +447,15 @@ const char* texte_remplissage_tosend =              "Taux de remplissage expedit
 const char* texte_flux_a_sortir_sur_pile_0 =        "Flux a sortir sur pile 0 * : ";
 const char* texte_flux_a_sortir_sur_pile_1 =        "Flux a sortir sur pile 1 * : ";
 const char* texte_nombre_de_messages_a_emettre =    "Nombre de messages a envoyer * : ";
+const char* texte_notes_destinataire_inconnu =      "Notes vers utilisateur inconnu : ";
+const char* texte_notes_externes_en_exces =         "Cumul notes externes en exces * : ";
 // Réception messages
 const char* texte_reception_active =                "Reception reseau active (do_recv) .....";
 const char* texte_flux_iocp_entrant =               "Flux entrant IOCP * : ";
 const char* texte_paquets_udp_refuses =             "Paquets udp refuses : ";
+const char* texte_notes_recues_ignorees =           "Notes recues hors limites : ";
+const char* texte_tampons_reception_armes =         "Tampons de reception armes : ";
+const char* texte_messages_inconnus =               "Messages de code inconnu : ";
 const char* texte_flux_entrant_sur_pile_0 =         "Flux entrant sur pile 0 * : ";
 const char* texte_flux_entrant_sur_pile_1 =         "Flux entrant sur pile 1 * : ";
 const char* texte_nombre_de_messages_acceptes =     "Nombre de message acceptes * : ";
@@ -515,8 +520,10 @@ const char* portions_papi_text = "Potentiel apical : ";
 const char* portions_ppan_text = "Potentiel panier : ";
 const char* portions_paxo_text = "Potentiel axonal : ";
 // spécifiques extensions
-const char* portions_antn_text = "Antecedant numero portion : ";
-const char* portions_antu_text = "Antecedant utilisateur : ";
+// const char* portions_antn_text = "Antecedant numero portion : "; // remplace par portions_suin_text (OCP_E_ANT_* supprimes)
+// const char* portions_antu_text = "Antecedant utilisateur : ";
+const char* portions_suin_text = "Extension suivante portion : ";
+const char* portions_suiu_text = "Extension suivante utilisateur : ";
 /* Textes d erreurs
     ; texte d'erreurs
         texte_erreur_WsaStartup: db 'ERROR : Echec init reseau', 0
@@ -558,6 +565,7 @@ const char* portions_antu_text = "Antecedant utilisateur : ";
         char incomeBuffer[2048];
         sockaddr_in_t incomeClientAddress;
         int incomeAddressLen;
+        volatile LONG arme; // 1 = reception en attente (WSARecvFrom pose), 0 = tampon en traitement ou perdu
     } IOCP_UDP_PACKET;
     // tables de correspondances
     __declspec(align(8)) uint8_t transTab_u7_log_to_u8[256] = { 255 };
@@ -575,8 +583,8 @@ const char* portions_antu_text = "Antecedant utilisateur : ";
 // fenetre graphique
     HANDLE instanceHandle = NULL;
     HWND gWindowHandle = NULL;
-    BITMAPINFO bitmapInfo;
-    uint8_t* bitmapData = NULL;
+    // BITMAPINFO bitmapInfo; // jamais lu : WM_PAINT cree son propre BITMAPINFO et sa DIB
+    // uint8_t* bitmapData = NULL; // jamais lu : alloue et mis a zero pour rien
 // lecture fichier texte
     uint8_t* rawData_Texte = NULL;
     uint16_t longueur_Texte = 0;
@@ -632,8 +640,11 @@ const char* portions_antu_text = "Antecedant utilisateur : ";
     WSADATA wsaDataStruct;
     char my_ip_string[INET_ADDRSTRLEN] = { 0 };
     uint32_t my_ip_address;
+    DWORD my_if_index = 0; // numero de la carte reseau de my_ip_address (pour GetIfEntry dans rafraichir_les_stats_systeme)
     char* master_ip_string = NULL;
     uint32_t master_ip_address;
+    ULONG masterIpAddr = 0; // adresse IP du maitre (format reseau), pour le recalage des numeros de boucle
+    volatile LONG64 recalageLoopId = -1; // numero de boucle du maitre a reprendre (-1 = rien a faire)
     // Utilisateurs
     uint16_t nombreDUtilisateurs;
     uint32_t uid_me_0;
@@ -648,6 +659,8 @@ const char* portions_antu_text = "Antecedant utilisateur : ";
     HANDLE processEndedEventHandle;
     uint64_t cumulNotesATraiter;
     uint64_t cumulNotesLocalesEnExces;
+    uint64_t cumulNotesExternesEnExces = 0; // notes a envoyer refusees faute de place (pile ou destinataire plein)
+    uint64_t cumulNotesDestinataireInconnu = 0; // notes a envoyer vers un utilisateur >= nombreDUtilisateurs (refusees)
     uint64_t remplissagePacksLocaux = 0;
     uint64_t remplissagePacksToSend = 0;
     // pour Application directe
@@ -667,9 +680,11 @@ const char* portions_antu_text = "Antecedant utilisateur : ";
     HANDLE incomeIocpHandle;
     SOCKET incomeSocketHandle;
     CRITICAL_SECTION incomeCriticalSection;
-    uint64_t msg_loop_id;
-    DWORD bytesToCopy;
     uint64_t refusedUdp = 0;
+    uint64_t notesRecuesIgnorees = 0; // notes UDP avec portion ou utilisateur hors limites (ReceiveThread seul)
+    uint64_t cumulMessagesInconnus = 0; // notes dont le code de demande n'est pas traite par doApplicate
+    #define NBR_TAMPONS_RECEPTION 10
+    IOCP_UDP_PACKET* incomePackets[NBR_TAMPONS_RECEPTION]; // tampons de reception IOCP (pour suivi de leur etat)
     // pour ReceiveThread
     HANDLE receiveThreadHandle;
     HANDLE receiveStartEventHandle;
@@ -1134,9 +1149,10 @@ int main(int argc, char* argv[]) {
         CreateThread(NULL, 0, FillingThread, NULL, 0, NULL);
     }
     // Poster des lectures UDP
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < NBR_TAMPONS_RECEPTION; i++) {
         IOCP_UDP_PACKET* packet = (IOCP_UDP_PACKET*)malloc(sizeof(IOCP_UDP_PACKET));
         memset(packet, 0, sizeof(IOCP_UDP_PACKET));
+        incomePackets[i] = packet;
         PostIncomeRecv(packet);
     }
     // -------------------- Pour reception messages
@@ -1170,14 +1186,17 @@ int main(int argc, char* argv[]) {
         net_Client = FALSE;
     }
     else {
-        net_Okay = TRUE;
+        // net_Okay = TRUE; // supprime : ecrasait les echecs precedents (WSAStartup, sockets, bind, evenements, threads)
+        //                  // net_Okay reste TRUE (ligne "Initialisation de WinSock") seulement si tout a reussi
         if (argc > 1) {
             master_ip_address = inet_pton(AF_INET, argv[1], &(work_sock_addr.sin_addr));
             if (master_ip_address > 0) {
                 net_Server = FALSE;
                 net_Client = TRUE;
                 master_ip_string = argv[1];
-                memcpy(texte_mode_dependant + 18, master_ip_string, 15);
+                masterIpAddr = work_sock_addr.sin_addr.s_addr; // garde avant que work_sock_addr soit reutilise
+                // memcpy(texte_mode_dependant + 18, master_ip_string, 15); // lisait 15 octets meme si l'IP est plus courte
+                memcpy(texte_mode_dependant + 18, master_ip_string, strnlen(master_ip_string, 15) + 1); // IP + 0 final : rien apres l'IP
             }
             else {
                 net_Server = TRUE;
@@ -1237,6 +1256,11 @@ int main(int argc, char* argv[]) {
             do {
                 // -------------------------------------------------------------------------------------------------
                 if ((main_loop_id % DIRECT_APPLICATIONS_FREQUENCY) == 0) {
+                    // Recalage sur le maitre (esclave seulement) : reprise du debut de son cycle
+                    LONG64 recalage = InterlockedExchange64(&recalageLoopId, -1);
+                    if (recalage >= 0) {
+                        main_loop_id = ((uint64_t)recalage / DIRECT_APPLICATIONS_FREQUENCY) * DIRECT_APPLICATIONS_FREQUENCY;
+                    }
                     // Valeur de début pour calcul de durées
                     debut_cycle = clock();
                     // Lancement du traitement des portions
@@ -1344,9 +1368,11 @@ int main(int argc, char* argv[]) {
 #pragma endregion
 #pragma region // ------------------------------------------------------------------------------- BOUCLAGES
                 // Pré-calcul indicateurs
-                remplissagePacksLocaux = 100 * remplissagePacksLocaux * sizeof(localMessagesPacks[0]) / sizeof(localMessagesPacks);
-                remplissagePacksToSend = 100 * remplissagePacksToSend * sizeof(toSendMessagesPacks[0]) / sizeof(toSendMessagesPacks);
-                remplissagePacksReceived = 100 * remplissagePacksReceived * sizeof(receiveMessagesPacks[0]) / sizeof(receiveMessagesPacks);
+                // Conversion en % deplacee a l'affichage (ecrire_messages_console) : ici, elle remplacait le max en unites par un %,
+                // et le max de la boucle rapide suivante comparait alors un % a un nombre d'unites.
+                // remplissagePacksLocaux = 100 * remplissagePacksLocaux * sizeof(localMessagesPacks[0]) / sizeof(localMessagesPacks);
+                // remplissagePacksToSend = 100 * remplissagePacksToSend * sizeof(toSendMessagesPacks[0]) / sizeof(toSendMessagesPacks);
+                // remplissagePacksReceived = 100 * remplissagePacksReceived * sizeof(receiveMessagesPacks[0]) / sizeof(receiveMessagesPacks);
                 timer_en_fin_de_rapides = clock();
                 dureeDePostTraitement = (uint64_t)(1000 * (timer_en_fin_de_rapides - fin_cycle) / CLOCKS_PER_SEC);
                 main_loop_id++;
@@ -1433,7 +1459,7 @@ int main(int argc, char* argv[]) {
     // Liberation de critical section
     DeleteCriticalSection(&incomeCriticalSection);
     // Liberation de la memoire
-    free(bitmapData);
+    // free(bitmapData); // bitmapData n'etait jamais utilise (WM_PAINT cree sa propre DIB)
     free(rawData_Texte);
     // Cleanup console
     CleanupConsole();
@@ -1623,7 +1649,8 @@ void sub_creer_portion_lecteur(prt_xyz port, prt_xyz srce, uint32_t dest_u, prt_
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_L_PERSB_1) = persisb; // persistance de base
     FOR_S8_TO(crvDatas, TAI_CRVPS, portion, OCP_L_BSYNV_1) = valblocb; // valeur du bloc de boutons
 }
-void sub_creer_portion_pulseur(prt_xyz port, uint32_t dest_u, prt_xyz dest, uint8_t seuil, uint8_t valblocb) {
+// valblocb : 0 a 127 seulement (un pulseur n'est jamais inhibiteur)
+void sub_creer_portion_pulseur(prt_xyz port, uint32_t dest_u, prt_xyz dest, uint8_t seuil, int8_t valblocb) {
     uint32_t portion = xyz_to_u32(port);
     FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_TYPESTEV_1) = TYPE_PULSEUR; // type de portion
 
@@ -1760,6 +1787,7 @@ void find_first_active_ipv4() {
                         if (ipv4->sin_addr.S_un.S_addr != htonl(INADDR_LOOPBACK)) {
                             inet_ntop(AF_INET, &ipv4->sin_addr, my_ip_string, sizeof(my_ip_string));
                             my_ip_address = ipv4->sin_addr.S_un.S_addr; // adresse brute network-order
+                            my_if_index = curr->IfIndex; // carte reseau de cette adresse, pour les stats reseau
                             // ou my_ip_address = ntohl(ipv4->sin_addr.S_un.S_addr); // adresse host-order
                             free(adapters);
                             return;
@@ -1811,7 +1839,7 @@ void ajouter_note(uint32_t dmdr_usr, uint32_t dmdr_prt, uint32_t demande, uint32
             cumulNotesLocalesEnExces++;
         }
     }
-    else { // note_à envoyer
+    else if (dest_usr < nombreDUtilisateurs) { // note a envoyer (destinataire connu, sinon hors tableau ou en-tete de paquet ecrase)
         uint64_t nbrMess = U64_FROM(toSendUsers[toSendStackToFill], TAI_SND_USR, dest_usr, OSU_NMES_8);
         if (toSendStackIndex[toSendStackToFill] < (SND_STACK_SIZE - 1) && nbrMess < (SND_MAX_MSG_PER_DST - 1)) {
             // ajouter la note
@@ -1826,40 +1854,18 @@ void ajouter_note(uint32_t dmdr_usr, uint32_t dmdr_prt, uint32_t demande, uint32
             toSendStackIndex[toSendStackToFill]++;
         }
         else {
-            cumulNotesLocalesEnExces++;
+            cumulNotesExternesEnExces++;
         }
+    }
+    else { // destinataire inconnu : note refusee
+        cumulNotesDestinataireInconnu++;
     }
 }
-static inline __forceinline int8_t surchargeCalculee(uint8_t charge, uint8_t etat) {
-    switch (etat) {
-        case 0: {
-            return 0;
-        }
-        case 1: {
-            return charge * 3 / 4;
-        }
-        case 2: {
-            return charge;
-        }
-        case 3: {
-            return charge * 7 / 8;
-        }
-        case 4: {
-            return charge * 5 / 8;
-        }
-        case 5: {
-            return charge * 3 / 8;
-        }
-        case 6: {
-            return charge * 2 / 8;
-        }
-        case 7: {
-            return charge * 1 / 8;
-        }
-        default: {
-            return 0;
-        }
-    }
+// courbe de surcharge du pulseur selon l'etape, en 1/16 : 0, 3/4, 1, 7/8, 5/8, 3/8, 2/8, 1/8 (etape >= 8 : 0)
+// table + decalage au lieu d'un switch : pas de saut, resultat identique pour une charge de 0 a 127
+static const uint8_t coefSurcharge16[8] = { 0, 12, 16, 14, 10, 6, 4, 2 };
+static inline __forceinline int8_t surchargeCalculee(int8_t charge, uint8_t etat) {
+    return (etat < 8) ? (int8_t)((charge * coefSurcharge16[etat]) >> 4) : 0;
 }
 static inline __forceinline uint32_t doApplicate_MSG_LEC_1(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         // charge actuelle
@@ -1912,34 +1918,41 @@ static inline __forceinline uint32_t doApplicate_MSG_SEG_1A(uint32_t dem_u, uint
 static inline __forceinline uint32_t doApplicate_MSG_ACT_1(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
     // auto activation
     FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1) = 1;
+    return 0;
 }
 static inline __forceinline uint32_t doApplicate_MSG_EXT_1A(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
-        // s'auto-activer
+        // s'auto-activer : au cycle de traitement suivant, le ProcessThread enverra
+        // MSG_EXT_1B a la destination (locale ou externe) et MSG_EXT_1A a l'extension suivante
         FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1) = 1;
-        // destination locale
-        uint32_t destinU = U32_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_DST_U_4);
-        if (destinU == 0) {
-            // présence d'une destination
-            uint32_t destinN = U32_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_DST_N_4);
-            if (destinN != 0) {
-                // activer le compteur
-                FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_E_CACTT_1) = 1;
-                // surcharge de la destination
-                int8_t surcharge8 = S8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_BSYNV_1);
-                // demande de surcharge simple
-                ajouter_note(uid_mine, dst_p, MSG_EXT_1B, (int32_t)surcharge8, dem_u, dem_p);
-                return 0;
-            }
-            else {
-                // générer une pousse ?
-                return 0;
-            }
-        }
-        else {
-            return 0; // ???
-        }
-        // sortie
         return 0;
+        // ancien corps (bug 14 : MSG_EXT_1B renvoye a l'emetteur dem_u/dem_p au lieu de la destination,
+        // et double surcharge avec le ProcessThread) :
+//        // s'auto-activer
+//        FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_ACTIVITE_1) = 1;
+//        // destination locale
+//        uint32_t destinU = U32_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_DST_U_4);
+//        if (destinU == 0) {
+//            // présence d'une destination
+//            uint32_t destinN = U32_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_DST_N_4);
+//            if (destinN != 0) {
+//                // activer le compteur
+//                FOR_U8_TO(crvDatas, TAI_CRVPS, dst_p, OCP_E_CACTT_1) = 1;
+//                // surcharge de la destination
+//                int8_t surcharge8 = S8_FROM(crvDatas, TAI_CRVPS, dst_p, OCP_E_BSYNV_1);
+//                // demande de surcharge simple
+//                ajouter_note(uid_mine, dst_p, MSG_EXT_1B, (int32_t)surcharge8, dem_u, dem_p);
+//                return 0;
+//            }
+//            else {
+//                // générer une pousse ?
+//                return 0;
+//            }
+//        }
+//        else {
+//            return 0; // ???
+//        }
+//        // sortie
+//        return 0;
 }
 static inline __forceinline uint32_t doApplicate_MSG_EXT_1B(uint32_t dem_u, uint32_t dem_p, uint32_t dmand, uint32_t param, uint32_t dst_p) {
         // charge actuelle
@@ -2066,6 +2079,10 @@ static inline __forceinline uint32_t doApplicate(uint32_t dem_u, uint32_t dem_p,
         case MSG_EXT_1B: return doApplicate_MSG_EXT_1B(dem_u, dem_p, dmand, param, dst_p);
         case MSG_EXT_2A: return doApplicate_MSG_EXT_2A(dem_u, dem_p, dmand, param, dst_p);
         case MSG_EXT_2B: return doApplicate_MSG_EXT_2B(dem_u, dem_p, dmand, param, dst_p);
+        // code inconnu ou non traite (MSG_DACT, MSG_IERR, SYS_LOOP, autre version...) : compte et ignore
+        default:
+            InterlockedIncrement64((volatile LONG64*)&cumulMessagesInconnus);
+            return 0;
     }
 }
 int read_input_file() {
@@ -2087,7 +2104,8 @@ int read_input_file() {
     else {
         longueur_Texte = (uint16_t)fileSize.QuadPart;
     }
-    rawData_Texte = (uint8_t*)malloc(longueur_Texte);
+    // +8 : le lecteur lit 8 octets d'un coup (uint64_t), marge pour ne pas deborder en fin de texte
+    rawData_Texte = (uint8_t*)malloc((size_t)longueur_Texte + 8);
     if (!rawData_Texte) {
         printf("Failed to allocate memory for text data");
         CloseHandle(fileHandle);
@@ -2100,6 +2118,7 @@ int read_input_file() {
         CloseHandle(fileHandle);
         return 0;
     }
+    memset(rawData_Texte + longueur_Texte, 0, 8); // marge a zero
     CloseHandle(fileHandle);
     return 1;
 }
@@ -2124,7 +2143,9 @@ int load_cervelet() {
         return 0;
     }
     // Lecture du contenu dans portions
-    if (!ReadFile(Filehandle, crvDatas, (DWORD)longueurFichier.QuadPart, NULL, NULL)) {
+    DWORD bytesRead;
+    if (!ReadFile(Filehandle, crvDatas, (DWORD)longueurFichier.QuadPart, &bytesRead, NULL)
+        || bytesRead != (DWORD)longueurFichier.QuadPart) {
         printf("Erreur lecture fichier");
         CloseHandle(Filehandle);
         return 0;
@@ -2430,7 +2451,8 @@ void ecrire_messages_console() {
             positionY++;
             ecrire_ligne_4(hConsole, texte_flux_entrant_sur_pile_1, localStackIndex[1], positionX, positionY);
             positionY++;
-            ecrire_ligne_4(hConsole, texte_remplissage_local, remplissagePacksLocaux, positionX, positionY);
+            // ecrire_ligne_4(hConsole, texte_remplissage_local, remplissagePacksLocaux, positionX, positionY); // remplissagePacksLocaux est en unites
+            ecrire_ligne_4(hConsole, texte_remplissage_local, (int64_t)(100 * remplissagePacksLocaux / (LCL_PACKS_SIZE)), positionX, positionY); // conversion en % ici (parentheses : macro non parenthesee)
             positionY++;
             ecrire_ligne_4(hConsole, texte_notes_locales_en_exces, cumulNotesLocalesEnExces, positionX, positionY);
                 positionY++;
@@ -2445,13 +2467,18 @@ void ecrire_messages_console() {
                 positionY++;
                 ecrire_ligne_4(hConsole, ligne_vide, -1, positionX, positionY);
             positionY++;
-            ecrire_ligne_4(hConsole, texte_remplissage_tosend, remplissagePacksToSend, positionX, positionY);
+            // ecrire_ligne_4(hConsole, texte_remplissage_tosend, remplissagePacksToSend, positionX, positionY); // remplissagePacksToSend est en unites
+            ecrire_ligne_4(hConsole, texte_remplissage_tosend, (int64_t)(100 * remplissagePacksToSend / (SND_PACKS_SIZE)), positionX, positionY); // conversion en % ici (parentheses : macro non parenthesee)
             positionY++;
             ecrire_ligne_4(hConsole, texte_flux_a_sortir_sur_pile_0, toSendStackIndex[0], positionX, positionY);
             positionY++;
             ecrire_ligne_4(hConsole, texte_flux_a_sortir_sur_pile_1, toSendStackIndex[1], positionX, positionY);
             positionY++;
             ecrire_ligne_4(hConsole, texte_nombre_de_messages_a_emettre, cumulNotesATraiter, positionX, positionY);
+            positionY++;
+            ecrire_ligne_4(hConsole, texte_notes_destinataire_inconnu, cumulNotesDestinataireInconnu, positionX, positionY);
+            positionY++;
+            ecrire_ligne_4(hConsole, texte_notes_externes_en_exces, cumulNotesExternesEnExces, positionX, positionY);
             break;
         }
         case 9: { // affichage flux de données entrant
@@ -2465,6 +2492,18 @@ void ecrire_messages_console() {
             ecrire_ligne_4(hConsole, texte_socket_queue_usage, socket_queue_usage_percent, positionX, positionY);
             positionY++;
             ecrire_ligne_4(hConsole, texte_paquets_udp_refuses, refusedUdp, positionX, positionY);
+            positionY++;
+            ecrire_ligne_4(hConsole, texte_notes_recues_ignorees, notesRecuesIgnorees, positionX, positionY);
+            positionY++;
+            {
+                int tamponsArmes = 0;
+                for (int t = 0; t < NBR_TAMPONS_RECEPTION; t++) {
+                    if (incomePackets[t] != NULL && incomePackets[t]->arme) tamponsArmes++;
+                }
+                ecrire_ligne_4(hConsole, texte_tampons_reception_armes, tamponsArmes, positionX, positionY);
+            }
+            positionY++;
+            ecrire_ligne_4(hConsole, texte_messages_inconnus, cumulMessagesInconnus, positionX, positionY);
                 positionY++;
                 ecrire_ligne_4(hConsole, ligne_vide, -1, positionX, positionY);
             positionY++;
@@ -2472,7 +2511,8 @@ void ecrire_messages_console() {
             positionY++;
             ecrire_ligne_4(hConsole, texte_flux_entrant_sur_pile_1, receiveStackIndex[1], positionX, positionY);
             positionY++;
-            ecrire_ligne_4(hConsole, texte_remplissage_received, remplissagePacksReceived, positionX, positionY);
+            // ecrire_ligne_4(hConsole, texte_remplissage_received, remplissagePacksReceived, positionX, positionY); // remplissagePacksReceived est en unites
+            ecrire_ligne_4(hConsole, texte_remplissage_received, (int64_t)(100 * remplissagePacksReceived / (RCV_PACKS_SIZE)), positionX, positionY); // conversion en % ici (parentheses : macro non parenthesee)
                 positionY++;
                 ecrire_ligne_4(hConsole, ligne_vide, -1, positionX, positionY);
             positionY++;
@@ -2662,14 +2702,14 @@ void ecrire_messages_console() {
                     positionY++;
                     uint32_t destinU_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_DST_U_4);
                     ecrire_ligne_4(hConsole, portions_dstu_text, destinU_4U, positionX, positionY);
-                    // antecedant portion
+                    // extension suivante portion (ancien affichage "antecedant", meme offset)
                     positionY++;
-                    uint32_t antecN_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_ANT_N_4);
-                    ecrire_ligne_4(hConsole, portions_antn_text, antecN_4U, positionX, positionY);
-                    // antecedant utilisateur
+                    uint32_t suivN_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_SUI_N_4);
+                    ecrire_ligne_4(hConsole, portions_suin_text, suivN_4U, positionX, positionY);
+                    // extension suivante utilisateur
                     positionY++;
-                    uint32_t antecU_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_ANT_U_4);
-                    ecrire_ligne_4(hConsole, portions_antu_text, antecU_4U, positionX, positionY);
+                    uint32_t suivU_4U = U32_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_SUI_U_4);
+                    ecrire_ligne_4(hConsole, portions_suiu_text, suivU_4U, positionX, positionY);
                     // potentiel axonal restant
                     positionY++;
                     uint8_t potExtRest_1U = U8_FROM(crvDatas, TAI_CRVPS, numPort, OCP_E_PREXT_1);
@@ -2797,9 +2837,18 @@ void rafraichir_les_stats_systeme(SOCKET aSocket) {
     // void CheckUdpPacketLoss() {
     MIB_UDPSTATS stats;
     if (GetUdpStatistics(&stats) == NO_ERROR) {
-        if (stats.dwInDatagrams > 0) {
-            udp_packet_loss_percent = (stats.dwInErrors * 100) / stats.dwInDatagrams;
+        // if (stats.dwInDatagrams > 0) {
+        //     udp_packet_loss_percent = (stats.dwInErrors * 100) / stats.dwInDatagrams;
+        // } // compteurs cumules depuis le demarrage de Windows : ce n'etait pas la perte de la periode
+        static DWORD prevInDatagrams = 0, prevInErrors = 0;
+        DWORD datagrammesRecus = stats.dwInDatagrams - prevInDatagrams; // ecarts depuis l'appel precedent (DWORD : retour a 0 gere)
+        DWORD datagrammesPerdus = stats.dwInErrors - prevInErrors;
+        if (prevInDatagrams != 0) { // pas au premier appel (ce serait depuis le demarrage)
+            DWORD datagrammesTotal = datagrammesRecus + datagrammesPerdus;
+            udp_packet_loss_percent = (datagrammesTotal != 0) ? (int)((uint64_t)datagrammesPerdus * 100 / datagrammesTotal) : 0;
         }
+        prevInDatagrams = stats.dwInDatagrams;
+        prevInErrors = stats.dwInErrors;
     }
     // void CheckCpuUsage() {
     FILETIME idleTime, kernelTime, userTime;
@@ -2814,7 +2863,10 @@ void rafraichir_les_stats_systeme(SOCKET aSocket) {
     iTime.HighPart = idleTime.dwHighDateTime;
     ULONGLONG totalTime = (kTime.QuadPart + uTime.QuadPart) - prevTotalTime.QuadPart;
     ULONGLONG idleDiff = iTime.QuadPart - prevIdleTime.QuadPart;
-    cpu_usage_percent = (int)(100 * (1.0 - ((double)idleDiff / totalTime)));
+    // cpu_usage_percent = (int)(100 * (1.0 - ((double)idleDiff / totalTime))); // division par 0 si deux appels dans le meme tick
+    if (totalTime != 0 && prevTotalTime.QuadPart != 0) { // ni division par 0, ni moyenne depuis le demarrage au premier appel
+        cpu_usage_percent = (int)(100 * (1.0 - ((double)idleDiff / totalTime)));
+    }
     prevTotalTime.QuadPart = kTime.QuadPart + uTime.QuadPart;
     prevIdleTime = iTime;
     // void CheckSocketQueueUsage(SOCKET aSocket) {
@@ -2828,9 +2880,20 @@ void rafraichir_les_stats_systeme(SOCKET aSocket) {
     memory_usage_percent = (int)memInfo.dwMemoryLoad;
     // void CheckNetworkUsage() {
     MIB_IFROW ifRow;
-    ifRow.dwIndex = 1; // Adapter selon la carte réseau
-    if (GetIfEntry(&ifRow) == NO_ERROR) {
-        network_usage_percent = (ifRow.dwInOctets * 100) / (100L * 1024 * 1024); // Comparé à 100 Mbps
+    // ifRow.dwIndex = 1; // Adapter selon la carte réseau -> 1 est en general l'interface de bouclage (loopback)
+    ifRow.dwIndex = my_if_index; // carte trouvee par find_first_active_ipv4
+    static DWORD prevInOctets = 0;
+    static ULONGLONG prevTick = 0;
+    if (my_if_index != 0 && GetIfEntry(&ifRow) == NO_ERROR) {
+        // network_usage_percent = (ifRow.dwInOctets * 100) / (100L * 1024 * 1024); // Comparé à 100 Mbps -> compteur cumule, pas un debit
+        ULONGLONG tick = GetTickCount64();
+        ULONGLONG dureeMs = tick - prevTick;
+        if (prevTick != 0 && dureeMs != 0 && ifRow.dwSpeed != 0) {
+            uint64_t bitsParSeconde = (uint64_t)(DWORD)(ifRow.dwInOctets - prevInOctets) * 8 * 1000 / dureeMs; // debit entrant de la periode
+            network_usage_percent = (int)(bitsParSeconde * 100 / ifRow.dwSpeed); // compare a la vitesse de la carte (bits/s)
+        }
+        prevInOctets = ifRow.dwInOctets;
+        prevTick = tick;
     }
 }
 // outils fenetre graphique
@@ -2873,26 +2936,27 @@ int creer_fenetre_graphique(HINSTANCE hInstance) {
     return 1;
 }
 int initialiser_le_bitmap() {
-    // Set up the bitmap information header
-    bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bitmapInfo.bmiHeader.biWidth = LARGEUR_GRAPHIQUE;
-    bitmapInfo.bmiHeader.biHeight = -HAUTEUR_GRAPHIQUE; // Top-down bitmap
-    bitmapInfo.bmiHeader.biPlanes = 1;
-    bitmapInfo.bmiHeader.biBitCount = NOMBRE_OCTET_PAR_POINT * 8;
-    bitmapInfo.bmiHeader.biCompression = BI_RGB;
-    bitmapInfo.bmiHeader.biSizeImage = 0;
-    bitmapInfo.bmiHeader.biXPelsPerMeter = 0;
-    bitmapInfo.bmiHeader.biYPelsPerMeter = 0;
-    bitmapInfo.bmiHeader.biClrUsed = 0;
-    bitmapInfo.bmiHeader.biClrImportant = 0;
-    // Allocate memory for the bitmap data
-    size_t bitmapSize = LARGEUR_GRAPHIQUE * HAUTEUR_GRAPHIQUE * NOMBRE_OCTET_PAR_POINT;
-    bitmapData = (uint8_t*)malloc(bitmapSize);
-    if (!bitmapData) {
-        return  0;
-    }
-    // Clear the bitmap data
-    memset(bitmapData, 0, bitmapSize);
+    // Corps mis en commentaire : bitmapInfo et bitmapData n'etaient jamais utilises (WM_PAINT cree sa propre DIB)
+    // // Set up the bitmap information header
+    // bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    // bitmapInfo.bmiHeader.biWidth = LARGEUR_GRAPHIQUE;
+    // bitmapInfo.bmiHeader.biHeight = -HAUTEUR_GRAPHIQUE; // Top-down bitmap
+    // bitmapInfo.bmiHeader.biPlanes = 1;
+    // bitmapInfo.bmiHeader.biBitCount = NOMBRE_OCTET_PAR_POINT * 8;
+    // bitmapInfo.bmiHeader.biCompression = BI_RGB;
+    // bitmapInfo.bmiHeader.biSizeImage = 0;
+    // bitmapInfo.bmiHeader.biXPelsPerMeter = 0;
+    // bitmapInfo.bmiHeader.biYPelsPerMeter = 0;
+    // bitmapInfo.bmiHeader.biClrUsed = 0;
+    // bitmapInfo.bmiHeader.biClrImportant = 0;
+    // // Allocate memory for the bitmap data
+    // size_t bitmapSize = LARGEUR_GRAPHIQUE * HAUTEUR_GRAPHIQUE * NOMBRE_OCTET_PAR_POINT;
+    // bitmapData = (uint8_t*)malloc(bitmapSize);
+    // if (!bitmapData) {
+    //     return  0;
+    // }
+    // // Clear the bitmap data
+    // memset(bitmapData, 0, bitmapSize);
     return 1;
 }
 void retracer_la_fenetre() {
@@ -3050,7 +3114,7 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                         // reinitialisation chrono + enregistrement
                         FOR_U16_TO(crvDatas, TAI_CRVPS, portion, OCP_P_CHARGI_2) = CHRONO_INITIAL;
                         // si déjà déclenché
-                        if (PT_etapePortion8 = 1) {
+                        if (PT_etapePortion8 == 1) {
                             PT_etapePortion8 = 2;
                         }
                         // si non déclenché ou en activité
@@ -3086,6 +3150,14 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                     // si on est actif : déclenchement de tout
                     // la refractarité garantit qu'on n'est pas déjà dans une attente de retroaction
                     if (PT_activite8 != 0) {
+                        // auto-desactivation : une seule surcharge par activation recue
+                        FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1) = 0;
+                        // activation de l'extension suivante (chaine axonale), meme sans destination
+                        PT_autrextN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_N_4);
+                        if (PT_autrextN != 0) {
+                            PT_autrextU = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_SUI_U_4);
+                            ajouter_note(uid_mine, portion, MSG_EXT_1A, 0, PT_autrextU, PT_autrextN);
+                        }
                         // présence d'une destination
                         PT_destinationN = U32_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_DST_N_4);
                         if (PT_destinationN != 0) {
@@ -3108,8 +3180,6 @@ DWORD WINAPI ProcessThread(LPVOID param) {
                     // si on n'est pas actif : on se contente de faire évoluer le compteur
                     // et on vérifier le retour de retro-action (impossible si on vient de déclencher)
                     else {
-                        // s'auto-desactiver
-                        FOR_U8_TO(crvDatas, TAI_CRVPS, portion, OCP_ACTIVITE_1) = 0;
                         // évolution du compteur d'activite s'il est actif
                         PT_compteurAct8 = U8_FROM(crvDatas, TAI_CRVPS, portion, OCP_E_CACTT_1);
                         if (PT_compteurAct8 != 0) {
@@ -3448,46 +3518,40 @@ DWORD WINAPI SendThread(LPVOID param) {
     return 0;
 }
 static inline __forceinline void HandleUdpPacketContent(IOCP_UDP_PACKET* packet, DWORD bytesTransferred) {
-    cumulFluxIOCPEntrant += bytesTransferred;
-    // longueur du paquet ok ?
-    if (bytesTransferred % TAI_RCV_NOT == 0) {
-        // taille suffisante pour en-tête + 1 message ?
-        if (bytesTransferred > TAI_RCV_NOT) {
-            bytesToCopy = bytesTransferred - TAI_RCV_NOT;
-            // place ok dans receiveStackIndex[...] ?
-            if (receiveStackIndex[receiveStackToFill] * TAI_RCV_NOT + bytesToCopy <= sizeof(receiveNotesStack[0])) {
-                // correspondance entre les numeros de boucle en cours ?
-                msg_loop_id = U64_FROM(packet->incomeBuffer, TAI_RCV_MSG, 0, OSM_P_LOOP_8);
-                if (main_loop_id % DIRECT_APPLICATIONS_FREQUENCY == msg_loop_id % DIRECT_APPLICATIONS_FREQUENCY) {
-                    // valider l'émetteur / numéro d'émetteur
-                    // le code de vérification en mode !trust ?
-                    EnterCriticalSection(&incomeCriticalSection);
-                        memcpy(
-                            receiveNotesStack[receiveStackToFill][receiveStackIndex[receiveStackToFill]],
-                            packet->incomeBuffer + TAI_RCV_MSG,
-                            bytesToCopy
-                        );
-                        receiveStackIndex[receiveStackToFill] += bytesToCopy / TAI_RCV_NOT;
-                    LeaveCriticalSection(&incomeCriticalSection);
+    // appele en parallele par les FillingThread : variables locales + compteurs atomiques
+    InterlockedAdd64((volatile LONG64*)&cumulFluxIOCPEntrant, (LONG64)bytesTransferred);
+    BOOL accepte = FALSE;
+    // longueur multiple d'une unite + taille suffisante pour en-tete et 1 message
+    if (bytesTransferred % TAI_RCV_NOT == 0 && bytesTransferred > TAI_RCV_NOT) {
+        DWORD nbOctets = bytesTransferred - TAI_RCV_NOT;
+        uint64_t loopId = U64_FROM(packet->incomeBuffer, TAI_RCV_MSG, 0, OSM_P_LOOP_8);
+        // meme cycle de traitement (groupe de DIRECT_APPLICATIONS_FREQUENCY boucles), a un cycle pres ?
+        int64_t ecartDeCycles = (int64_t)(main_loop_id / DIRECT_APPLICATIONS_FREQUENCY) - (int64_t)(loopId / DIRECT_APPLICATIONS_FREQUENCY);
+        if (ecartDeCycles >= -1 && ecartDeCycles <= 1) {
+            // valider l'émetteur / numéro d'émetteur
+            // le code de vérification en mode !trust ?
+            // controle de place et copie dans la meme section critique
+            EnterCriticalSection(&incomeCriticalSection);
+                int pile = receiveStackToFill;
+                if (receiveStackIndex[pile] * TAI_RCV_NOT + nbOctets <= sizeof(receiveNotesStack[0])) {
+                    memcpy(
+                        receiveNotesStack[pile][receiveStackIndex[pile]],
+                        packet->incomeBuffer + TAI_RCV_MSG,
+                        nbOctets
+                    );
+                    receiveStackIndex[pile] += nbOctets / TAI_RCV_NOT;
+                    accepte = TRUE;
                 }
-                else {
-                    // numéro de boucle non correspondant
-                    refusedUdp += 1;
-                }
-            }
-            else {
-                // receiveStackIndex[...] saturée
-                refusedUdp += 1;
-            }
+            LeaveCriticalSection(&incomeCriticalSection);
         }
-        else {
-            // taille du paquet trop petite
-            refusedUdp += 1;
+        // esclave decale par rapport au maitre : retenir le numero de boucle du maitre (applique par le thread principal)
+        else if (net_Client && packet->incomeClientAddress.sin_addr.s_addr == masterIpAddr) {
+            InterlockedExchange64(&recalageLoopId, (LONG64)loopId);
         }
     }
-    else {
-        // longueur du paquet non utilisable
-        refusedUdp += 1;
+    // refus : longueur invalide, paquet trop petit, numero de boucle different ou pile pleine
+    if (!accepte) {
+        InterlockedIncrement64((volatile LONG64*)&refusedUdp);
     }
     PostIncomeRecv(packet);
 }
@@ -3512,9 +3576,13 @@ void InitIncomeIocp() {
 }
 void PostIncomeRecv(IOCP_UDP_PACKET* packet) {
     DWORD incomeFlags = 0;
+    // remise a zero de la structure OVERLAPPED avant chaque reutilisation
+    memset(&packet->incomeOverlapped, 0, sizeof(packet->incomeOverlapped));
     packet->incomeAddressLen = sizeof(packet->incomeClientAddress);
     packet->incomeWsaBuffer.buf = packet->incomeBuffer;
     packet->incomeWsaBuffer.len = sizeof(packet->incomeBuffer);
+    // arme avant l'appel : la completion peut arriver sur un FillingThread avant le retour de WSARecvFrom
+    packet->arme = 1;
     int resultat = WSARecvFrom(
         incomeSocketHandle,
         &packet->incomeWsaBuffer,
@@ -3528,30 +3596,16 @@ void PostIncomeRecv(IOCP_UDP_PACKET* packet) {
     if (resultat == SOCKET_ERROR) {
         int err = WSAGetLastError();
         if (err != WSA_IO_PENDING) {
+            // echec immediat : aucune completion ne sera envoyee a l'IOCP, le tampon n'est pas arme
+            packet->arme = 0;
             printf("Erreur WSARecvFrom: %d\n", err);
         }
         else {
             // printf("WSARecvFrom en attente IOCP\n");
         }
     }
-    else {
-        // WSARecvFrom terminé immediatement
-        // Complétion immédiate
-        DWORD bytesTransferred = 0;
-        DWORD flags = 0;
-        BOOL resultat2 = WSAGetOverlappedResult(
-            incomeSocketHandle,
-            &packet->incomeOverlapped,
-            &bytesTransferred,
-            FALSE,
-            &flags
-        );
-        if (!resultat2) {
-            printf("Erreur WSAGetOverlappedResult (comp.imm) : %d\n", WSAGetLastError());
-            return;
-        }
-        HandleUdpPacketContent(packet, bytesTransferred);
-    }
+    // resultat == 0 : reception terminee immediatement, mais l'IOCP est quand meme notifie
+    // -> le paquet sera traite par un FillingThread : ne rien faire ici (sinon double traitement)
 }
 DWORD WINAPI FillingThread(LPVOID param) {
     BOOL success;
@@ -3562,8 +3616,18 @@ DWORD WINAPI FillingThread(LPVOID param) {
     // boucle principale
     while (1) {
         success = GetQueuedCompletionStatus(incomeIocpHandle, &bytesTransferred, &key, (LPOVERLAPPED*)&packet, INFINITE);
+        // tampon rendu par l'IOCP (succes ou echec) : il n'est plus en attente
+        if (packet != NULL) {
+            packet->arme = 0;
+        }
         if (!success) {
             dwError = GetLastError();
+            if (packet != NULL) {
+                // echec de la reception sur ce tampon (ex. datagramme > 2048 octets) : compter et rearmer
+                InterlockedIncrement64((volatile LONG64*)&refusedUdp);
+                PostIncomeRecv(packet);
+                continue;
+            }
             if (dwError == ERROR_IO_PENDING) {
                 // L'opération est en cours, ne rien faire
                 // Continuer à attendre : retour au début de la boucle
@@ -3590,6 +3654,7 @@ DWORD WINAPI ReceiveThread(LPVOID param) {
     // pour decompte
     int receiveStackToRead;
     int nombreDeMessagesALire;
+    int nombreDeNotesValides;
     int numeroDeMessage;
     uint32_t portionDestinataire;
     uint32_t nombreDeMessages;
@@ -3620,8 +3685,16 @@ DWORD WINAPI ReceiveThread(LPVOID param) {
         receiveStackToRead = 1 - receiveStackToFill;
         // Décompte des messages par destinataire (dans receiveNotesStack[receiveStackToRead])
         nombreDeMessagesALire = receiveStackIndex[receiveStackToRead];
+        nombreDeNotesValides = 0;
         for (numeroDeMessage = 0; numeroDeMessage < nombreDeMessagesALire; numeroDeMessage++) {
             portionDestinataire = U32_FROM(receiveNotesStack[receiveStackToRead], TAI_SND_MSG, numeroDeMessage, OSM_M_DESP_4);
+            // controle des numeros recus : une note hors limites est marquee (destinataire = NBR_CRVPS) et ignoree ensuite
+            if (portionDestinataire >= NBR_CRVPS || U32_FROM(receiveNotesStack[receiveStackToRead], TAI_RCV_NOT, numeroDeMessage, ORN_EMMU_4) >= nombreDUtilisateurs) {
+                FOR_U32_TO(receiveNotesStack[receiveStackToRead], TAI_RCV_NOT, numeroDeMessage, ORN_DSTP_4) = NBR_CRVPS;
+                notesRecuesIgnorees++;
+                continue;
+            }
+            nombreDeNotesValides++;
             nombreDeMessages = U32_FROM(receiveDests, TAI_RCV_DST, portionDestinataire, ORD_NMSGS_4);
             FOR_U32_TO(receiveDests, TAI_RCV_DST, portionDestinataire, ORD_NMSGS_4) = nombreDeMessages + 1;
         }
@@ -3648,6 +3721,7 @@ DWORD WINAPI ReceiveThread(LPVOID param) {
             // printf("\n");
             for (numeroDeMessage = 0; numeroDeMessage < nombreDeMessagesALire; numeroDeMessage++) {
                 portionDestinataire = U32_FROM(receiveNotesStack[receiveStackToRead], TAI_RCV_NOT, numeroDeMessage, ORN_DSTP_4);
+                if (portionDestinataire >= NBR_CRVPS) continue; // note marquee invalide
                 // numero de message en cours pour cet utilisateur
                 pointeurDUnite = U32_FROM(receiveDests, TAI_RCV_DST, portionDestinataire, ORD_POSIT_4);
                 // enregistrement du message
@@ -3662,8 +3736,8 @@ DWORD WINAPI ReceiveThread(LPVOID param) {
             }
             // printf("\n");
         }
-        // Appliquer les messages
-        for (numeroDeMessage = 0; numeroDeMessage < nombreDeMessagesALire; numeroDeMessage++) {
+        // Appliquer les messages (seules les notes valides ont ete rangees dans receiveMessagesPacks)
+        for (numeroDeMessage = 0; numeroDeMessage < nombreDeNotesValides; numeroDeMessage++) {
             portionDestinataire = U32_FROM(receiveMessagesPacks, TAI_RCV_MSG, numeroDeMessage, ORM_M_DSTP_4);
             portionEmettrice = U32_FROM(receiveMessagesPacks, TAI_RCV_MSG, numeroDeMessage, ORM_M_EMMP_4);
             utilisateurEmetteur = U32_FROM(receiveMessagesPacks, TAI_RCV_MSG, numeroDeMessage, ORM_M_EMMU_4);
@@ -3815,6 +3889,8 @@ LRESULT CALLBACK WindowProc(HWND windowHandle, UINT uMsg, WPARAM wParam, LPARAM 
         void* pBitDataAdress = NULL;
         HBITMAP pBitDataHandle = CreateDIBSection(DrawingCtxHandle2, &bitMapInfos, DIB_RGB_COLORS, &pBitDataAdress, NULL, 0);
         if ((pBitDataHandle == 0) || (pBitDataAdress == 0)) {
+            if (pBitDataHandle) DeleteObject(pBitDataHandle); // liberation avant le saut (sinon fuite)
+            DeleteDC(DrawingCtxHandle2); // liberation avant le saut (sinon fuite)
             goto cWP_no_dibs;
         }
         HGDIOBJ OldBitmapHandle2 = SelectObject(DrawingCtxHandle2, pBitDataHandle);
@@ -3909,7 +3985,9 @@ LRESULT CALLBACK WindowProc(HWND windowHandle, UINT uMsg, WPARAM wParam, LPARAM 
                                 uint16_t chargeU16 = *(uint16_t*)baseAddress;
                                 uint8_t puissanceU8 = crvDatas[visualize_z][lig][col][OCP_P_SEUIL_1];
                                 uint16_t seuilU16 = (1 << puissanceU8) - 1;
-                                uint8_t intensite = transTab_u16_log_to_u8[65535 * chargeU16 / seuilU16];
+                                // charge > seuil possible juste avant le tir : index borne a 65535 (et seuil nul evite)
+                                uint32_t indexCharge = (seuilU16 != 0) ? 65535u * chargeU16 / seuilU16 : 65535;
+                                uint8_t intensite = transTab_u16_log_to_u8[indexCharge > 65535 ? 65535 : indexCharge];
                                 pixelData[NOMBRE_OCTET_PAR_POINT * (lig * (LARGEUR_GRAPHIQUE + COMPLEMENT_LIGNE_DWORD) + col) + VERT] = intensite;
                                 break;
                             }
@@ -3946,10 +4024,19 @@ LRESULT CALLBACK WindowProc(HWND windowHandle, UINT uMsg, WPARAM wParam, LPARAM 
                             case TYPE_NEURONE_COMPLET: { // afficher comme pour les pulseurs
                                 uint8_t* baseAddress = &crvDatas[visualize_z][lig][col][OCP_CHARG0_2];
                                 int16_t chargeS16 = *(int16_t*)baseAddress;
-                                if (chargeS16 >= 0) {
-                                    uint8_t puissanceU8 = crvDatas[visualize_z][lig][col][OCP_P_SEUIL_1];
+                                uint8_t refractaireU8 = crvDatas[visualize_z][lig][col][OCP_N_CREFR_1];
+                                if (refractaireU8 != 0) {
+                                    // periode refractaire : bleu, de 255 (tir) vers 0 (fin de periode)
+                                    uint8_t baseRefractaireU8 = crvDatas[visualize_z][lig][col][OCP_N_BREFR_1];
+                                    uint8_t intensite = (baseRefractaireU8 != 0) ? (uint8_t)(255 * refractaireU8 / baseRefractaireU8) : 255;
+                                    pixelData[NOMBRE_OCTET_PAR_POINT * (lig * (LARGEUR_GRAPHIQUE + COMPLEMENT_LIGNE_DWORD) + col) + BLEU] = intensite;
+                                }
+                                else if (chargeS16 >= 0) {
+                                    uint8_t puissanceU8 = crvDatas[visualize_z][lig][col][OCP_N_SEUIL_1];
                                     uint16_t seuilU16 = (1 << puissanceU8) - 1;
-                                    uint8_t intensite = transTab_u16_log_to_u8[65535 * chargeS16 / seuilU16];
+                                    // charge > seuil possible avant le traitement du tir : index borne a 65535 (et seuil nul evite)
+                                    uint32_t indexCharge = (seuilU16 != 0) ? 65535u * (uint32_t)chargeS16 / seuilU16 : 65535;
+                                    uint8_t intensite = transTab_u16_log_to_u8[indexCharge > 65535 ? 65535 : indexCharge];
                                     pixelData[NOMBRE_OCTET_PAR_POINT * (lig * (LARGEUR_GRAPHIQUE + COMPLEMENT_LIGNE_DWORD) + col) + VERT] = intensite;
                                 }
                                 else {
@@ -3999,7 +4086,8 @@ LRESULT CALLBACK WindowProc(HWND windowHandle, UINT uMsg, WPARAM wParam, LPARAM 
         pixelData[NOMBRE_OCTET_PAR_POINT * (visualize_y * (LARGEUR_GRAPHIQUE + COMPLEMENT_LIGNE_DWORD) + visualize_x) + VERT] = 255;
         pixelData[NOMBRE_OCTET_PAR_POINT * (visualize_y * (LARGEUR_GRAPHIQUE + COMPLEMENT_LIGNE_DWORD) + visualize_x) + BLEU] = 255;
         // copie de ce qui a ete trace vers le contexte de la fenetre
-        BitBlt(DrawingCtxHandle, 0, 0, LARGEUR_GRAPHIQUE, HAUTEUR_GRAPHIQUE, DrawingCtxHandle2, 0, 0, MERGECOPY); // devrait etre SRCCOPY
+        // BitBlt(DrawingCtxHandle, 0, 0, LARGEUR_GRAPHIQUE, HAUTEUR_GRAPHIQUE, DrawingCtxHandle2, 0, 0, MERGECOPY); // devrait etre SRCCOPY
+        BitBlt(DrawingCtxHandle, 0, 0, LARGEUR_GRAPHIQUE, HAUTEUR_GRAPHIQUE, DrawingCtxHandle2, 0, 0, SRCCOPY); // MERGECOPY = image ET pinceau (blanc par defaut) : meme resultat par chance
         // recuperation de l'ancien objet bitmap 2
         SelectObject(DrawingCtxHandle2, OldBitmapHandle2);
         // destruction de l'objet bitmap 2

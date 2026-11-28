@@ -1,26 +1,16 @@
-﻿  Compiling CUDA source file cervelet.cu...
-  
-  C:\cervelet\cerveluda>"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\bin\nvcc.exe" -gencode=arch=compute_52,code=\"sm_52,compute_52\" --use-local-env -ccbin "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.43.34808\bin\HostX64\x64" -x cu   -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\include" -I"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\include"  -G   --keep-dir x64\Debug  -maxrregcount=0    --machine 64 --compile -cudart static  -g  -DWIN32 -DWIN64 -D_DEBUG -D_CONSOLE -D_MBCS -Xcompiler "/EHsc /W3 /nologo /Od /FS /Zi /RTC1 /MDd " -Xcompiler "/Fdx64\Debug\vc143.pdb" -o C:\cervelet\cerveluda\x64\Debug\cervelet.cu.obj "C:\cervelet\cerveluda\cervelet.cu" 
-CUDACOMPILE : nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
-  cervelet.cu
-  tmpxft_000033ac_00000000-7_cervelet.cudafe1.cpp
-  cervelet.c
-C:\cervelet\cerveluda\cervelet.c(1118,26): warning C4996: 'WSASocketA': Use WSASocketW() instead or define _WINSOCK_DEPRECATED_NO_WARNINGS to disable deprecated API warnings
-C:\cervelet\cerveluda\cervelet.c(2944,14): warning C4101: 'PT_antecedantU' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(2949,13): warning C4101: 'PT_compteurDActivite8' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(2945,14): warning C4101: 'PT_antecedantN' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(2948,13): warning C4101: 'PT_activiteAntecedant8' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(2951,14): warning C4101: 'PT_activiteDestination32' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(2952,13): warning C4101: 'PT_niveauDActiviteDestination8' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(3312,33): warning C4018: '<' : incompatibilité signed/unsigned
-C:\cervelet\cerveluda\cervelet.c(3316,31): warning C4018: '<' : incompatibilité signed/unsigned
-C:\cervelet\cerveluda\cervelet.c(3369,89): warning C4244: '=' : conversion de 'uint64_t' en 'uint8_t', perte possible de données
-C:\cervelet\cerveluda\cervelet.c(3390,33): warning C4018: '<' : incompatibilité signed/unsigned
-C:\cervelet\cerveluda\cervelet.c(3607,13): warning C4101: 'chargeD32' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(3606,13): warning C4101: 'chargeD16' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(3601,9): warning C4101: 'numeroDePaquet' : variable locale non référencée
-C:\cervelet\cerveluda\cervelet.c(2070,1): warning C4715: 'doApplicate' : les chemins de contrôle ne retournent pas tous une valeur
-C:\cervelet\cerveluda\cervelet.c(1915,1): warning C4716: 'doApplicate_MSG_ACT_1' : doit retourner une valeur
-     Création de la bibliothèque C:\cervelet\x64\Debug\cerveluda.lib et de l'objet C:\cervelet\x64\Debug\cerveluda.exp
-LINK : warning LNK4098: conflit entre la bibliothèque par défaut 'LIBCMT' et les autres bibliothèques ; utilisez /NODEFAULTLIB:library
+﻿  cervelet.c
+C:\cervelet\cerveluda\cervelet.c(1133,26): warning C4996: 'WSASocketA': Use WSASocketW() instead or define _WINSOCK_DEPRECATED_NO_WARNINGS to disable deprecated API warnings
+C:\cervelet\cerveluda\cervelet.c(3008,14): warning C4101: 'PT_antecedantU' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3013,13): warning C4101: 'PT_compteurDActivite8' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3009,14): warning C4101: 'PT_antecedantN' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3012,13): warning C4101: 'PT_activiteAntecedant8' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3015,14): warning C4101: 'PT_activiteDestination32' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3016,13): warning C4101: 'PT_niveauDActiviteDestination8' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3382,33): warning C4018: '<' : incompatibilité signed/unsigned
+C:\cervelet\cerveluda\cervelet.c(3386,31): warning C4018: '<' : incompatibilité signed/unsigned
+C:\cervelet\cerveluda\cervelet.c(3439,89): warning C4244: '=' : conversion de 'uint64_t' en 'uint8_t', perte possible de données
+C:\cervelet\cerveluda\cervelet.c(3460,33): warning C4018: '<' : incompatibilité signed/unsigned
+C:\cervelet\cerveluda\cervelet.c(3672,13): warning C4101: 'chargeD32' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3671,13): warning C4101: 'chargeD16' : variable locale non référencée
+C:\cervelet\cerveluda\cervelet.c(3666,9): warning C4101: 'numeroDePaquet' : variable locale non référencée
   cerveluda.vcxproj -> C:\cervelet\x64\Debug\cerveluda.exe

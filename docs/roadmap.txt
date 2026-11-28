@@ -8,13 +8,14 @@ Plusieurs particularités sont envisagées :
 
 ############################# EN COURS
 - traitement en réseau : FAIT, mais des problèmes de synchronisation me mènent à changer le traitement des portions
-- codage traitement portions en cuda : préparé mais en attente de récolution des problèmes de synchronisation
+- codage traitement portions en cuda : préparé mais en attente de résolution des problèmes de synchronisation
 
 ############################# A VENIR
 - routines de développement segments dendritiques / neurones / extensions axonales
 - action sur le défilement du texte / environnement
 - sortie (interne) visualisable
 - découpage du cerveau en zones
+- rétroaction des extensions : n'émettre qu'une seule demande au segment destination (DRTA), à la fin du délai prévu, au lieu d'une à chaque cycle, pour savoir si le retour d'activité est là
 
 ############################# FAIT
 - mécanisme de messages / notes pour traitement en réseau
