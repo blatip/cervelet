@@ -15,7 +15,14 @@ Plusieurs particularités sont envisagées :
 - action sur le défilement du texte / environnement
 - sortie (interne) visualisable
 - découpage du cerveau en zones
-- rétroaction des extensions : n'émettre qu'une seule demande au segment destination (DRTA), à la fin du délai prévu, au lieu d'une à chaque cycle, pour savoir si le retour d'activité est là
+- réfractarité des neurones : créer une chaîne de messages qui recalcule la réfractarité d'un neurone à la plus haute valeur de niveau TAC de ses extensions aval (calcul exact restant à préciser)
+- masse des blocs de boutons (offset 7 des extensions) : la faire agir comme une inertie sur l'évolution de la valeur du bloc (aujourd'hui ±1 à chaque rétroaction, sans tenir compte de la masse) ; règle restant à définir
+- extensions : refuser le branchement sur une destination dont le niveau TAC vaut 255 (chaîne trop longue) ou 0 (pas de neurone au bout)
+- rétroaction vers une destination sur un autre ordinateur : aujourd'hui, la question MSG_EXT_2A n'est envoyée que si la destination est locale
+- réseau : rendre le retard réseau fixe (D cycles : notes distantes appliquées au cycle de l'émetteur + D), compter les paquets en retard, et ajouter D au niveau TAC pour chaque lien réseau ; à étudier avec le test à deux ordinateurs
+- extensions : quand la destination meurt (MSG_MORT), rechercher un segment proche pour se rebrancher (le bloc de boutons est déjà réinitialisé, la destination remise à 0)
+- mort des segments : décider plus tard si d'autres causes que la mort de l'aval doivent les faire passer en état 11 ; mort des neurones non prévue pour l'instant
+- portions mortes : elles restent en état 11 indéfiniment ; créer plus tard un cycle de nettoyage général spécifique (remise à 0 sûre, en tenant compte des extensions muettes et des pulseurs/lecteurs qui pointent encore dessus)
 
 ############################# FAIT
 - mécanisme de messages / notes pour traitement en réseau
@@ -32,3 +39,4 @@ Plusieurs particularités sont envisagées :
 - perception d'un texte (Le Horla)
 - déterminer les unités à séparer + liaisons entre elles
 - structure cerveau
+- rétroaction des extensions : une seule demande au segment destination (DRTA), à la fin de la durée de ligne (niveau TAC de la destination + 1), au lieu d'une à chaque cycle
